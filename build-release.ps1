@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Genera el instalador de CorrectorTexto: publica la app autocontenida y compila el instalador con Inno Setup.
 
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 Set-Location $root
 
-[xml]$proj = Get-Content (Join-Path $root 'CorrectorTexto.csproj')
+[xml]$proj = Get-Content (Join-Path $root 'CorrectorTexto.csproj') -Encoding UTF8
 $version = ($proj.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
 if (-not $version) { throw 'No se encontró <Version> en CorrectorTexto.csproj' }
 Write-Host "Versión $version"
@@ -25,9 +25,10 @@ $artifacts = Join-Path $root 'artifacts'
 $appDir = Join-Path $artifacts 'app'
 if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
 
-# 1) Publicación autocontenida en un solo .exe comprimido.
+# 1) Publicación autocontenida en un solo .exe SIN comprimir: Windows lo carga directamente desde el
+#    disco y la app usa ~12 MB de RAM en vez de ~37 MB. El instalador sí va comprimido (LZMA).
 dotnet publish (Join-Path $root 'CorrectorTexto.csproj') -c Release -r win-x64 --self-contained true `
-    -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o $appDir -nologo
+    -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=false -p:DebugType=none -o $appDir -nologo
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish falló' }
 
 # 2) Instalador con Inno Setup.

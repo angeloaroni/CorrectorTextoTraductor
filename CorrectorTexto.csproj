@@ -9,15 +9,15 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>CorrectorTexto</AssemblyName>
     <RootNamespace>CorrectorTexto</RootNamespace>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
 
-    <!-- Bajo consumo: GC de estaciÃ³n de trabajo sin hilo concurrente -->
+    <!-- Bajo consumo: GC de estación de trabajo sin hilo concurrente -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <InvariantGlobalization>false</InvariantGlobalization>
 
-    <!-- PublicaciÃ³n en un Ãºnico .exe -->
+    <!-- Publicación en un único .exe -->
     <PublishSingleFile>true</PublishSingleFile>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
