@@ -1,0 +1,437 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+
+namespace CorrectorTexto;
+
+/// <summary>Aplicación de bandeja: icono, atajos, menú de acciones y el flujo copiar → procesar → (vista previa) → pegar.</summary>
+internal sealed class TrayApp : ApplicationContext
+{
+    private readonly NotifyIcon _tray;
+    private readonly HotkeyManager _hotkeys = new();
+    private readonly ToolStripMenuItem _pauseItem;
+    private AppSettings _settings = SettingsStore.Load();
+    private BusyIndicator? _busy;
+    private bool _working;
+    private bool _paused;
+    private readonly ToolStripMenuItem _updateItem;
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 24 * 60 * 60 * 1000 };
+    private ReleaseInfo? _pendingUpdate;
+    private Action? _balloonAction;
+
+    public TrayApp()
+    {
+        _pauseItem = new ToolStripMenuItem("Pausar", null, (_, _) => TogglePause());
+        var menu = new ContextMenuStrip();
+        _updateItem = new ToolStripMenuItem("Actualizar", null, async (_, _) => await InstallUpdateAsync()) { Visible = false, Font = new Font(SystemFonts.MenuFont!, FontStyle.Bold) };
+        menu.Items.Add(_updateItem);
+        menu.Items.Add("Ajustes…", null, (_, _) => OpenSettings());
+        menu.Items.Add("Uso…", null, (_, _) => { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); });
+        menu.Items.Add(_pauseItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add($"Buscar actualizaciones (v{Updater.Current})", null, async (_, _) => await CheckForUpdatesAsync(manual: true));
+        menu.Items.Add("Salir", null, (_, _) => ExitThread());
+
+        _tray = new NotifyIcon
+        {
+            Icon = CreateIcon(),
+            Text = "CorrectorTexto",
+            ContextMenuStrip = menu,
+            Visible = true,
+        };
+        _tray.DoubleClick += (_, _) => OpenSettings();
+        _tray.BalloonTipClicked += (_, _) => { var a = _balloonAction; _balloonAction = null; a?.Invoke(); };
+        _tray.BalloonTipClosed += (_, _) => _balloonAction = null;
+        Program.ReportError = msg => Notify(msg, ToolTipIcon.Error);
+        UsageStore.Warning += msg => Notify(msg, ToolTipIcon.Warning);
+
+        SettingsStore.FixStartupPath();
+        RegisterHotkeys();
+
+        // Actualizaciones: comprobación discreta poco después de arrancar y luego cada 24 h.
+        _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
+        _updateTimer.Start();
+        var first = new System.Windows.Forms.Timer { Interval = 15_000 };
+        first.Tick += async (_, _) => { first.Dispose(); await CheckForUpdatesAsync(manual: false); };
+        first.Start();
+
+        if (!ProviderCatalog.IsConfigured(_settings))
+        {
+            _tray.ShowBalloonTip(5000, "CorrectorTexto", "Elige un proveedor y configura su API key para empezar.", ToolTipIcon.Info);
+            var t = new System.Windows.Forms.Timer { Interval = 500 };
+            t.Tick += (_, _) => { t.Dispose(); OpenSettings(); };
+            t.Start();
+        }
+        else
+        {
+            TrimMemory();
+        }
+    }
+
+    // ───────────────────────── Atajos ─────────────────────────
+
+    private void RegisterHotkeys()
+    {
+        _hotkeys.UnregisterAll();
+        var failed = new List<string>();
+        void Reg(string hk, TextAction? action)
+        {
+            if (string.IsNullOrWhiteSpace(hk)) return;
+            if (!_hotkeys.Register(hk, () => _ = OnHotkeyAsync(action))) failed.Add(hk);
+        }
+        Reg(_settings.HotkeyMenu, null);
+        Reg(_settings.HotkeyCorrect, Actions.Correct);
+        Reg(_settings.HotkeyImprove, Actions.Improve);
+        Reg(_settings.HotkeyFormal, Actions.Formal);
+        Reg(_settings.HotkeyTranslate, Actions.SmartTranslate);
+        Reg(_settings.HotkeyReply, Actions.Reply);
+        for (int i = 0; i < _settings.CustomActions.Count; i++)
+            Reg(_settings.CustomActions[i].Hotkey, _settings.CustomActions[i].ToAction(i));
+
+        var prov = ProviderCatalog.ShortName(_settings.Provider);
+        _tray.Text = Truncate($"CorrectorTexto · {prov}\nMenú: {_settings.HotkeyMenu}\nCorregir: {_settings.HotkeyCorrect}\nMejorar: {_settings.HotkeyImprove}", 127);
+        if (failed.Count > 0)
+            _tray.ShowBalloonTip(6000, "Atajo no disponible",
+                $"Otra aplicación ya usa: {string.Join(", ", failed)}. Cámbialo en Ajustes.", ToolTipIcon.Warning);
+    }
+
+    /// <param name="action">Acción directa, o null para abrir el menú de acciones.</param>
+    private async Task OnHotkeyAsync(TextAction? action)
+    {
+        if (_working || _paused) return;
+        _working = true;
+        try
+        {
+            var chain = new ProcessorChain(_settings);
+            if (!chain.ProviderOrder().Any(id => ProviderCatalog.IsConfigured(_settings, id)))
+            {
+                OpenSettings();
+                return;
+            }
+
+            await SelectionService.WaitForModifiersReleasedAsync();
+            var target = Native.GetForegroundWindow();
+
+            // Reglas por aplicación: en programas excluidos no se copia ni se envía nada.
+            var app = ForegroundApp.Get(target);
+            var rule = AppRules.Find(_settings.AppRules, app);
+            if (rule?.Mode == "excluir")
+            {
+                Notify($"Atajos desactivados en {app.DisplayName} (Ajustes → Aplicaciones).", ToolTipIcon.Info);
+                return;
+            }
+            var tone = AppRules.ToneFor(rule);
+
+            var text = await SelectionService.CaptureSelectionAsync();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                Notify("Selecciona primero el texto.", ToolTipIcon.Info);
+                return;
+            }
+
+            bool fromMenu = action == null;
+            if (fromMenu)
+            {
+                action = await ActionMenu.ShowAsync(_settings, text.Length);
+                if (action == null)
+                {
+                    await SelectionService.RestoreFocusAsync(target);
+                    return;
+                }
+            }
+
+            if (action == Actions.Reply)
+                await ReplyFlowAsync(chain, text, target, tone);
+            else
+                await ProcessAndApplyAsync(chain, action!, text, target, fromMenu, tone);
+        }
+        catch (UserFacingException ex)
+        {
+            Notify(ex.Message, ToolTipIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            Program.HandleUnexpected(ex);
+        }
+        finally
+        {
+            _busy?.Hide();
+            _working = false;
+            TrimMemory();
+        }
+    }
+
+    private async Task ProcessAndApplyAsync(ProcessorChain chain, TextAction action, string text, IntPtr target, bool fromMenu, string? tone)
+    {
+        if (!chain.CanRun(action))
+            throw new UserFacingException("LanguageTool solo corrige. Para esta acción configura otro proveedor (o uno de respaldo) en Ajustes.");
+
+        if (text.Length > _settings.MaxChars &&
+            MessageBox.Show($"El texto seleccionado tiene {text.Length:N0} caracteres. ¿Enviarlo igualmente?",
+                "CorrectorTexto", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2, MessageBoxOptions.DefaultDesktopOnly) != DialogResult.Yes)
+        {
+            await SelectionService.RestoreFocusAsync(target);
+            return;
+        }
+
+        bool isHtml = _settings.HtmlAware && HtmlTools.LooksLikeHtml(text);
+        var dict = _settings.Dictionary;
+
+        // Las traducciones van siempre a su ventana: si el texto era de una página web u otro sitio
+        // que no se puede editar, pegar no tendría efecto y la traducción se perdería.
+        if (!action.KeepLanguage)
+        {
+            await TranslateFlowAsync(chain, action, text, target, isHtml);
+            return;
+        }
+
+        var req = new ProcessRequest(text, action, Prompts.Build(action, dict, isHtml, tone), dict, isHtml);
+
+        _busy ??= new BusyIndicator();
+        _busy.ShowNearCursor(action.BusyText + (isHtml ? " (HTML)" : ""));
+        var result = await chain.RunAsync(req);
+        _busy.Hide();
+
+        if (result.Text == text)
+        {
+            Notify(action.CorrectOnly ? "No se han encontrado errores." : "El texto no ha cambiado.", ToolTipIcon.Info);
+            await SelectionService.RestoreFocusAsync(target);
+            return;
+        }
+
+        bool preview = _settings.PreviewMode == "always" || (_settings.PreviewMode == "menu" && fromMenu);
+        var choice = PreviewChoice.Replace;
+        if (preview)
+        {
+            using var form = new PreviewForm(text, result.Text, action.Name, result.ProviderName, result.Failures);
+            form.ShowDialog();
+            choice = form.Choice;
+        }
+
+        await ApplyChoiceAsync(choice, result.Text, target);
+        if (choice == PreviewChoice.Replace && result.Failures.Count > 0)
+            Notify($"Hecho con {result.ProviderName}. Antes falló: {string.Join(" · ", result.Failures)}", ToolTipIcon.Info);
+    }
+
+    /// <summary>
+    /// Traducción: si el texto está en otro idioma se traduce a tu idioma; si está en tu idioma
+    /// (o no se reconoce) la ventana te deja elegir con 1, 2, 3… Se puede cambiar de idioma sin cerrarla.
+    /// </summary>
+    private async Task TranslateFlowAsync(ProcessorChain chain, TextAction action, string text, IntPtr target, bool isHtml)
+    {
+        var native = Actions.IsKnownLanguage(_settings.TranslateTarget) ? _settings.TranslateTarget : "Español";
+        var languages = new[] { native }.Concat(_settings.TranslateLanguages)
+            .Where(Actions.IsKnownLanguage).Distinct().ToList();
+
+        var detected = LanguageDetector.Detect(text);
+        var start = Actions.TranslateLabelOf(action)                          // idioma elegido en el menú
+                    ?? (detected != null && detected != native ? native : null); // automático
+        if (start != null && !languages.Contains(start)) languages.Add(start);
+
+        var dict = _settings.Dictionary;
+        Task<ProcessResult> Run(string label)
+        {
+            var a = Actions.TranslateTo(label);
+            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, isHtml), dict, isHtml));
+        }
+
+        using var form = new TranslationForm(text, languages, detected, start, Run);
+        form.ShowDialog();
+        var resultText = form.ResultText;
+        await ApplyChoiceAsync(resultText == null ? PreviewChoice.Cancel : form.Choice, resultText ?? "", target);
+    }
+
+    /// <summary>
+    /// Responder: la selección es el mensaje del cliente. Se traduce a tu idioma, escribes tu respuesta en
+    /// español y se redacta en el idioma del cliente. El resultado se copia (no se reemplaza el mensaje).
+    /// </summary>
+    private async Task ReplyFlowAsync(ProcessorChain chain, string message, IntPtr target, string? appTone)
+    {
+        if (!chain.CanRun(Actions.Reply))
+            throw new UserFacingException("Para Responder hace falta un proveedor de IA (LanguageTool solo corrige). Configúralo en Ajustes.");
+
+        var native = Actions.IsKnownLanguage(_settings.TranslateTarget) ? _settings.TranslateTarget : "Español";
+        var detected = LanguageDetector.Detect(message);
+        var replyLang = detected != null && detected != native
+            ? detected
+            : _settings.TranslateLanguages.FirstOrDefault(Actions.IsKnownLanguage) ?? "Inglés";
+        var dict = _settings.Dictionary;
+
+        Task<ProcessResult> ToNative(string text)
+        {
+            var a = Actions.TranslateTo(native);
+            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, false), dict, false));
+        }
+
+        using var form = new ReplyForm(message, detected, replyLang, appTone == "cercano" ? "cercano" : "formal",
+            detected == native ? null : () => ToNative(message),
+            (notes, lang, tone) => chain.RunAsync(new ProcessRequest(notes, Actions.Reply,
+                Prompts.BuildReply(lang, tone, dict), dict, false, Context: message)),
+            ToNative);
+        form.ShowDialog();
+
+        if (form.Choice == PreviewChoice.Copy && form.DraftText != null)
+        {
+            Clipboard.SetText(form.DraftText, TextDataFormat.UnicodeText);
+            Notify("Respuesta copiada: pégala en tu correo con Ctrl+V.", ToolTipIcon.Info);
+        }
+        await SelectionService.RestoreFocusAsync(target);
+    }
+
+    // ───────────────────────── Actualizaciones ─────────────────────────
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (!manual && !_settings.AutoUpdate) return;
+        try
+        {
+            var latest = await Updater.GetLatestAsync();
+            if (latest != null && Updater.IsNewer(latest))
+            {
+                bool isNew = _pendingUpdate?.Version != latest.Version;
+                _pendingUpdate = latest;
+                _updateItem.Text = $"Actualizar a v{latest.Version}";
+                _updateItem.Visible = true;
+                if (manual || isNew)
+                    Notify($"Hay una versión nueva: v{latest.Version} (tienes v{Updater.Current}). Haz clic aquí para actualizar.",
+                        ToolTipIcon.Info, async () => await InstallUpdateAsync());
+            }
+            else if (manual)
+            {
+                Notify(latest == null ? "Todavía no hay versiones publicadas." : $"Tienes la última versión (v{Updater.Current}).", ToolTipIcon.Info);
+            }
+        }
+        catch (UserFacingException ex)
+        {
+            if (manual) Notify(ex.Message, ToolTipIcon.Warning);
+        }
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        var r = _pendingUpdate;
+        if (r == null || _working) return;
+        if (MessageBox.Show($"Se descargará CorrectorTexto v{r.Version} desde GitHub y se instalará.\n" +
+                            "La aplicación se cerrará un momento y volverá a abrirse. Tus ajustes se conservan.\n\n¿Continuar?",
+                "Actualizar CorrectorTexto", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        _working = true;
+        try
+        {
+            Notify($"Descargando v{r.Version}…", ToolTipIcon.Info);
+            var file = await Updater.DownloadAsync(r);
+            Updater.RunInstaller(file);
+            ExitThread(); // el instalador necesita que la app esté cerrada
+        }
+        catch (UserFacingException ex)
+        {
+            Notify(ex.Message, ToolTipIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            Program.HandleUnexpected(ex);
+        }
+        finally
+        {
+            _working = false;
+        }
+    }
+
+    /// <summary>Aplica la elección de la vista previa: reemplazar, copiar o nada.</summary>
+    private async Task ApplyChoiceAsync(PreviewChoice choice, string resultText, IntPtr target)
+    {
+        if (choice == PreviewChoice.Cancel)
+        {
+            await SelectionService.RestoreFocusAsync(target);
+            return;
+        }
+        if (choice == PreviewChoice.Copy)
+        {
+            Clipboard.SetText(resultText, TextDataFormat.UnicodeText);
+            Notify("Resultado copiado al portapapeles.", ToolTipIcon.Info);
+            await SelectionService.RestoreFocusAsync(target);
+            return;
+        }
+
+        await SelectionService.RestoreFocusAsync(target);
+        if (Native.GetForegroundWindow() != target)
+        {
+            // Nunca pegamos en una ventana distinta a la original.
+            Clipboard.SetText(resultText, TextDataFormat.UnicodeText);
+            Notify("No pude volver a la ventana original. El resultado está copiado: pégalo con Ctrl+V.", ToolTipIcon.Warning);
+            return;
+        }
+        await SelectionService.ReplaceSelectionAsync(resultText);
+    }
+
+    // ───────────────────────── Bandeja ─────────────────────────
+
+    private void OpenSettings()
+    {
+        if (Application.OpenForms.OfType<SettingsForm>().FirstOrDefault() is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        // Liberamos los atajos mientras se editan, para poder pulsarlos en las casillas.
+        _hotkeys.UnregisterAll();
+        using (var f = new SettingsForm(_settings))
+        {
+            f.ShowDialog();
+        }
+        _settings = SettingsStore.Load();
+        if (!_paused) RegisterHotkeys();
+        TrimMemory();
+    }
+
+    private void TogglePause()
+    {
+        _paused = !_paused;
+        _pauseItem.Text = _paused ? "Reanudar" : "Pausar";
+        _pauseItem.Checked = _paused;
+        if (_paused) _hotkeys.UnregisterAll(); else RegisterHotkeys();
+    }
+
+    private void Notify(string message, ToolTipIcon icon, Action? onClick = null)
+    {
+        _balloonAction = onClick;
+        _tray.ShowBalloonTip(4000, "CorrectorTexto", message, icon);
+    }
+
+    /// <summary>Devuelve a Windows la memoria que no se usa mientras la app está en reposo.</summary>
+    private static void TrimMemory()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Native.EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+    }
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    /// <summary>Icono generado en tiempo de ejecución (círculo verde con ✓), sin archivos externos.</summary>
+    private static Icon CreateIcon()
+    {
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var bg = new SolidBrush(Color.FromArgb(22, 163, 74));
+            g.FillEllipse(bg, 1, 1, 30, 30);
+            using var pen = new Pen(Color.White, 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(pen, new Point[] { new(8, 17), new(14, 23), new(24, 10) });
+        }
+        return Icon.FromHandle(bmp.GetHicon());
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _tray.Visible = false;
+        _tray.Dispose();
+        _hotkeys.Dispose();
+        _busy?.Dispose();
+        _updateTimer.Dispose();
+        base.ExitThreadCore();
+    }
+}

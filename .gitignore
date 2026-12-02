@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+publish-portable/
+artifacts/
+.vs/
+*.user
+*.suo
+# Ajustes locales de Claude Code
+.claude/settings.local.json

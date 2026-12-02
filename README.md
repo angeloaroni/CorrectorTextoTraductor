@@ -1,0 +1,82 @@
+# CorrectorTexto
+
+Corrector, traductor y asistente de escritura para **cualquier aplicación de Windows** (Word, Outlook,
+Chrome, Edge, WhatsApp, Bloc de notas…). Vive en la bandeja del sistema y en reposo no usa CPU (~12 MB de RAM).
+Funciona con Claude, Google Gemini, Groq, OpenRouter, Ollama o LanguageTool (gratis).
+
+## Instalación
+1. Descarga `CorrectorTexto-Setup-X.Y.Z.exe` de la última versión en
+   **[Releases](https://github.com/angeloaroni/CorrectorTextoTraductor/releases/latest)**.
+2. Ejecútalo. No necesita permisos de administrador ni instalar .NET.
+3. Se abre **Ajustes**: elige un proveedor, pega su API key y pulsa **Probar conexión**.
+
+Las actualizaciones se avisan solas (icono de la bandeja → *Actualizar a vX.Y.Z*); tus ajustes se conservan.
+
+## Uso
+Selecciona texto en cualquier sitio y pulsa un atajo:
+
+| Atajo | Acción |
+|---|---|
+| `Ctrl+Alt+Q` | **Menú de acciones** junto al cursor, con vista previa de los cambios (configurable) |
+| `Ctrl+Alt+C` | Corregir ortografía, tildes y gramática (sin cambiar estilo) |
+| `Ctrl+Alt+M` | Mejorar la redacción |
+| `Ctrl+Alt+F` | Versión formal / profesional |
+| `Ctrl+Alt+T` | Traducir: si el texto está en otro idioma, a tu idioma; si está en tu idioma, eliges con 1, 2, 3 |
+| `Ctrl+Alt+R` | **Responder** al mensaje de un cliente en su idioma |
+
+El menú incluye además: Cercano, Resumir, Desarrollar, Traducir (7 idiomas), Responder y tus **acciones propias**.
+
+- **Vista previa**: rojo tachado = se quita, verde = se añade. **Enter** reemplaza, **Copiar**, **Esc** cancela.
+  Con los atajos directos el texto se sustituye solo; **Ctrl+Z** en la aplicación lo deshace.
+- **Traducciones**: siempre en una ventana (sirve para páginas web que no se pueden editar). Teclas
+  **1, 2, 3…** para cambiar de idioma al instante (1 = tu idioma; los demás en Ajustes → *Traducción*).
+- **Responder**: selecciona el correo del cliente y pulsa `Ctrl+Alt+R`. Verás su mensaje traducido;
+  escribe tu respuesta en español (valen notas sueltas) y pulsa **Ctrl+Enter**: se redacta en el idioma
+  del cliente. «Ver en español» te muestra qué dice. **Copiar** y la pegas en tu correo.
+
+Lo que tenías en el portapapeles se restaura después.
+
+## Ajustes (doble clic en el icono)
+- **Proveedor**: cada uno guarda su propia API key cifrada (DPAPI) en `%APPDATA%\CorrectorTexto\settings.json`.
+- **Respaldo**: si el principal falla (sin internet, límite gratuito…), se prueban los marcados, en orden.
+- **Atajos y menú**: atajos, vista previa, protección de HTML, inicio con Windows, actualizaciones automáticas.
+- **Traducción**: tu idioma e idiomas rápidos.
+- **Aplicaciones**: reglas por programa o título de ventana: **Excluir** (no se copia ni se envía nada;
+  p. ej. gestores de contraseñas) o tono **formal / cercano / neutro** (p. ej. formal en Outlook, cercano en WhatsApp).
+- **Acciones propias**: instrucciones a tu medida, con atajo opcional.
+- **Diccionario**: palabras o marcas que nunca se cambian ni se traducen.
+
+**Uso…** (menú del icono) muestra las peticiones de hoy y del mes por proveedor, fallos, tokens, el límite
+gratuito restante cuando el proveedor lo informa (p. ej. Groq) y el coste estimado de Claude.
+Avisa cuando queda menos del 10 % del límite.
+
+## HTML
+Si la selección es código HTML (fichas de producto, plantillas, bloques de Connectif…), solo se
+corrige el texto visible. Etiquetas, atributos, CSS, JavaScript, comentarios y entidades no se tocan.
+Si una IA altera el código, ese resultado se descarta y se prueba el siguiente proveedor.
+
+## Privacidad
+- El texto seleccionado se envía solo al proveedor elegido (y a los de respaldo si falla).
+- Las API keys, ajustes y contadores se guardan únicamente en tu PC.
+- Las actualizaciones se comprueban en la API pública de GitHub; el instalador se descarga solo de este
+  repositorio y se verifica su SHA-256 antes de ejecutarlo.
+
+## Desarrollo
+Requiere .NET 8 SDK. Para probar en local: `dotnet run`.
+
+### Publicar una versión nueva
+Requiere [Inno Setup 6](https://jrsoftware.org/isinfo.php) y [GitHub CLI](https://cli.github.com/).
+
+```powershell
+# 1. Sube <Version> en CorrectorTexto.csproj (p. ej. 1.6.1)
+# 2. Genera el instalador autocontenido y su huella SHA-256 en .\artifacts\
+.\build-release.ps1
+# 3. Publica la release (la app instalada la detecta sola)
+gh release create v1.6.1 artifacts\CorrectorTexto-Setup-1.6.1.exe artifacts\CorrectorTexto-Setup-1.6.1.exe.sha256 --title "v1.6.1" --notes "Cambios…"
+```
+
+## Notas
+- Las aplicaciones ejecutadas **como administrador** no aceptan teclas simuladas desde una app normal
+  (limitación de Windows); para usarlo ahí, ejecuta también CorrectorTexto como administrador.
+- Si tras el menú o la vista previa no se puede volver a la ventana original, el resultado no se pega
+  en otra ventana: se deja copiado para que lo pegues tú.
