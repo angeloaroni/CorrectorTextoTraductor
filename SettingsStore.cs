@@ -78,6 +78,16 @@ internal sealed class AppSettings
     /// <summary>Comprobar en GitHub si hay versión nueva (al arrancar y cada 24 h).</summary>
     public bool AutoUpdate { get; set; } = true;
 
+    /// <summary>Términos con traducción fija por idioma.</summary>
+    public List<GlossaryEntry> Glossary { get; set; } = new();
+
+    /// <summary>Firma que se añade al final de las respuestas a clientes (nombre, cargo, empresa…).</summary>
+    public string Signature { get; set; } = "";
+    public bool AddSignature { get; set; } = true;
+
+    /// <summary>Guardar las últimas correcciones en el historial (solo en este PC).</summary>
+    public bool HistoryEnabled { get; set; } = true;
+
     // Campos de la versión 1.0 (solo Claude). Se leen para migrar y ya no se escriben.
     [JsonPropertyName("ApiKeyProtected"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LegacyApiKeyProtected { get; set; }

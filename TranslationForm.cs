@@ -20,6 +20,8 @@ internal sealed class TranslationForm : Form
     public PreviewChoice Choice { get; private set; } = PreviewChoice.Cancel;
     /// <summary>Traducción mostrada al cerrar (si la hay).</summary>
     public string? ResultText => _currentLabel != null && _cache.TryGetValue(_currentLabel, out var r) ? r.Text : null;
+    /// <summary>Idioma de la traducción mostrada al cerrar.</summary>
+    public string? CurrentLanguage => _currentLabel;
 
     /// <param name="languages">Idiomas de los botones, en orden (tecla 1 = el primero).</param>
     /// <param name="detected">Idioma detectado del original (o null).</param>

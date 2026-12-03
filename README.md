@@ -32,7 +32,8 @@ El menú incluye además: Cercano, Resumir, Desarrollar, Traducir (7 idiomas), R
   **1, 2, 3…** para cambiar de idioma al instante (1 = tu idioma; los demás en Ajustes → *Traducción*).
 - **Responder**: selecciona el correo del cliente y pulsa `Ctrl+Alt+R`. Verás su mensaje traducido;
   escribe tu respuesta en español (valen notas sueltas) y pulsa **Ctrl+Enter**: se redacta en el idioma
-  del cliente. «Ver en español» te muestra qué dice. **Copiar** y la pegas en tu correo.
+  del cliente, con su saludo y despedida, y debajo tu **firma** (Ajustes → *Respuestas*). «Ver en español»
+  te muestra qué dice. **Copiar** y la pegas en tu correo.
 
 Lo que tenías en el portapapeles se restaura después.
 
@@ -41,10 +42,20 @@ Lo que tenías en el portapapeles se restaura después.
 - **Respaldo**: si el principal falla (sin internet, límite gratuito…), se prueban los marcados, en orden.
 - **Atajos y menú**: atajos, vista previa, protección de HTML, inicio con Windows, actualizaciones automáticas.
 - **Traducción**: tu idioma e idiomas rápidos.
+- **Respuestas**: tu firma para las respuestas a clientes.
+- **Glosario**: términos con traducción fija por idioma (p. ej. «molde» → «mould» / «moule»). Se usan al
+  traducir y al responder, en los dos sentidos.
 - **Aplicaciones**: reglas por programa o título de ventana: **Excluir** (no se copia ni se envía nada;
   p. ej. gestores de contraseñas) o tono **formal / cercano / neutro** (p. ej. formal en Outlook, cercano en WhatsApp).
 - **Acciones propias**: instrucciones a tu medida, con atajo opcional.
 - **Diccionario**: palabras o marcas que nunca se cambian ni se traducen.
+
+**Exportar / Importar configuración** (abajo en Ajustes): pasa a tus compañeros las reglas, el diccionario,
+el glosario, las acciones propias y los idiomas. El archivo **nunca** incluye API keys, proveedores,
+atajos, firma ni historial; al importar se combina con lo que ya tengan.
+
+**Historial…** (menú del icono): las últimas 50 correcciones, traducciones y respuestas con su original,
+para copiarlas de nuevo. Solo se guarda en tu PC y se puede desactivar o borrar.
 
 **Uso…** (menú del icono) muestra las peticiones de hoy y del mes por proveedor, fallos, tokens, el límite
 gratuito restante cuando el proveedor lo informa (p. ej. Groq) y el coste estimado de Claude.

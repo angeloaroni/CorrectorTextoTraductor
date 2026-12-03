@@ -100,7 +100,8 @@ internal static class Actions
 internal static class Prompts
 {
     /// <summary>Construye las instrucciones de sistema completas para una acción.</summary>
-    public static string Build(TextAction action, IReadOnlyCollection<string> dictionary, bool isHtml, string? toneHint = null)
+    public static string Build(TextAction action, IReadOnlyCollection<string> dictionary, bool isHtml, string? toneHint = null,
+        string? glossaryRule = null)
     {
         var rules = new List<string>
         {
@@ -125,6 +126,9 @@ internal static class Prompts
         if (toneHint != null && UsesToneHint(action))
             rules.Add($"Tono preferido para esta aplicación: {ToneDescription(toneHint)}.");
 
+        if (glossaryRule != null && !action.KeepLanguage)
+            rules.Add(glossaryRule);
+
         return string.Join("\n", rules.Select(r => "- " + r)) + "\n\nTarea:\n" + action.Instruction.Trim();
     }
 
@@ -140,7 +144,8 @@ internal static class Prompts
     };
 
     /// <summary>Instrucciones para redactar una respuesta al mensaje de un cliente en su idioma.</summary>
-    public static string BuildReply(string languageLabel, string tone, IReadOnlyCollection<string> dictionary)
+    public static string BuildReply(string languageLabel, string tone, IReadOnlyCollection<string> dictionary,
+        string? glossaryRule = null)
     {
         var lang = Actions.TranslateTargets.FirstOrDefault(t => t.Label == languageLabel).Language ?? languageLabel;
         var rules = new List<string>
@@ -152,12 +157,15 @@ internal static class Prompts
             "La respuesta debe decir lo que indican las notas del usuario, ni más ni menos. NO inventes datos, plazos, precios, " +
             "números de pedido, promesas ni disculpas que las notas no mencionen. Conserva exactos los datos que aparezcan.",
             "Usa el mensaje del cliente solo como contexto (a quién y a qué se responde). Incluye un saludo y una despedida " +
-            "adecuados al idioma; usa el nombre del cliente si aparece en su mensaje. No añadas firma ni nombre del remitente.",
+            "adecuados al idioma (p. ej. «Best regards,», «Cordialement,», «Com os melhores cumprimentos,»); usa el nombre " +
+            "del cliente si aparece en su mensaje. Termina en la despedida: NO añadas firma, nombre, cargo ni empresa " +
+            "del remitente (la firma se añade aparte).",
             "Devuelve ÚNICAMENTE el texto de la respuesta, sin comillas, sin etiquetas y sin comentarios.",
         };
         if (dictionary.Count > 0)
             rules.Add("Estas palabras o marcas se escriben siempre exactamente así y no se traducen: " +
                       string.Join(", ", dictionary.Select(d => $"«{d}»")) + ".");
+        if (glossaryRule != null) rules.Add(glossaryRule);
         return string.Join("\n", rules.Select(r => "- " + r));
     }
 }

@@ -21,14 +21,19 @@ internal sealed class ReplyForm : Form
     private readonly CheckBox _showSpanish;
     private readonly Label _status;
     private readonly Button _copy;
+    private readonly CheckBox _addSignature;
+    private readonly string _signature;
 
     private string? _messageTranslation;
     private string? _draftText;
+    private string? _draftBody; // respuesta sin firma
     private readonly Dictionary<string, string> _backCache = new();
     private int _draftRequest;
 
     public PreviewChoice Choice { get; private set; } = PreviewChoice.Cancel;
     public string? DraftText => _draftText;
+    /// <summary>Idioma en que se redactó la respuesta.</summary>
+    public string? DraftLanguage { get; private set; }
 
     private static readonly (string Id, string Label)[] Tones = [("formal", "Profesional"), ("cercano", "Cercano")];
 
@@ -38,9 +43,11 @@ internal sealed class ReplyForm : Form
     public ReplyForm(string message, string? detected, string replyLanguage, string tone,
         Func<Task<ProcessResult>>? translateMessage,
         Func<string, string, string, Task<ProcessResult>> draft,
-        Func<string, Task<ProcessResult>> backTranslate)
+        Func<string, Task<ProcessResult>> backTranslate,
+        string signature = "", bool addSignature = true)
     {
         _message = message;
+        _signature = signature.Trim();
         _translateMessage = translateMessage;
         _draft = draft;
         _backTranslate = backTranslate;
@@ -94,11 +101,17 @@ internal sealed class ReplyForm : Form
         _tone.SelectedIndex = Math.Max(0, Array.FindIndex(Tones, t => t.Id == tone));
         _draftButton = new Button { Text = "Redactar (Ctrl+Enter)", AutoSize = true };
         _draftButton.Click += async (_, _) => await DraftAsync();
+        _addSignature = new CheckBox
+        {
+            Text = "Añadir firma", AutoSize = true, Margin = new Padding(14, 7, 3, 3),
+            Checked = addSignature && _signature.Length > 0, Visible = _signature.Length > 0,
+        };
+        _addSignature.CheckedChanged += (_, _) => { if (_draftBody != null) ShowDraft(); };
         var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
         options.Controls.AddRange([
             new Label { Text = "Responder en:", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _lang,
             new Label { Text = "Tono:", AutoSize = true, Margin = new Padding(14, 8, 3, 3) }, _tone,
-            _draftButton,
+            _addSignature, _draftButton,
         ]);
         _draftButton.Margin = new Padding(14, 2, 3, 3);
 
@@ -215,9 +228,9 @@ internal sealed class ReplyForm : Form
         {
             var r = await _draft(notes, lang, tone);
             if (id != _draftRequest) return;
-            _draftText = r.Text;
-            _replyBox.ForeColor = SystemColors.WindowText;
-            _replyBox.Text = r.Text;
+            _draftBody = r.Text;
+            DraftLanguage = lang;
+            ShowDraft();
             _copy.Enabled = _showSpanish.Enabled = true;
             _status.Text = $"Proveedor: {r.ProviderName}" + (r.Failures.Count > 0 ? " (antes falló: " + string.Join(" · ", r.Failures) + ")" : "");
             _copy.Focus();
@@ -232,6 +245,17 @@ internal sealed class ReplyForm : Form
         {
             if (id == _draftRequest) _draftButton.Enabled = true;
         }
+    }
+
+    /// <summary>Respuesta final = cuerpo redactado + (firma, tal cual la escribiste).</summary>
+    private void ShowDraft()
+    {
+        _draftText = _addSignature.Checked && _signature.Length > 0
+            ? _draftBody!.TrimEnd() + "\n\n" + _signature
+            : _draftBody;
+        _showSpanish.Checked = false;
+        _replyBox.ForeColor = SystemColors.WindowText;
+        _replyBox.Text = _draftText;
     }
 
     private async Task RenderReplyAsync()

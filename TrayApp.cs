@@ -25,6 +25,7 @@ internal sealed class TrayApp : ApplicationContext
         _updateItem = new ToolStripMenuItem("Actualizar", null, async (_, _) => await InstallUpdateAsync()) { Visible = false, Font = new Font(SystemFonts.MenuFont!, FontStyle.Bold) };
         menu.Items.Add(_updateItem);
         menu.Items.Add("Ajustes…", null, (_, _) => OpenSettings());
+        menu.Items.Add("Historial…", null, (_, _) => { using var f = new HistoryForm(); f.ShowDialog(); TrimMemory(); });
         menu.Items.Add("Uso…", null, (_, _) => { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); });
         menu.Items.Add(_pauseItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -208,6 +209,7 @@ internal sealed class TrayApp : ApplicationContext
             choice = form.Choice;
         }
 
+        if (choice != PreviewChoice.Cancel) AddHistory(action.Name, text, result.Text);
         await ApplyChoiceAsync(choice, result.Text, target);
         if (choice == PreviewChoice.Replace && result.Failures.Count > 0)
             Notify($"Hecho con {result.ProviderName}. Antes falló: {string.Join(" · ", result.Failures)}", ToolTipIcon.Info);
@@ -232,12 +234,14 @@ internal sealed class TrayApp : ApplicationContext
         Task<ProcessResult> Run(string label)
         {
             var a = Actions.TranslateTo(label);
-            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, isHtml), dict, isHtml));
+            var rule = Glossary.RuleFor(label, native, _settings.Glossary);
+            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, isHtml, glossaryRule: rule), dict, isHtml));
         }
 
         using var form = new TranslationForm(text, languages, detected, start, Run);
         form.ShowDialog();
         var resultText = form.ResultText;
+        if (resultText != null) AddHistory($"Traducir al {form.CurrentLanguage?.ToLowerInvariant()}", text, resultText);
         await ApplyChoiceAsync(resultText == null ? PreviewChoice.Cancel : form.Choice, resultText ?? "", target);
     }
 
@@ -260,18 +264,20 @@ internal sealed class TrayApp : ApplicationContext
         Task<ProcessResult> ToNative(string text)
         {
             var a = Actions.TranslateTo(native);
-            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, false), dict, false));
+            var rule = Glossary.RuleFor(native, native, _settings.Glossary);
+            return chain.RunAsync(new ProcessRequest(text, a, Prompts.Build(a, dict, false, glossaryRule: rule), dict, false));
         }
 
         using var form = new ReplyForm(message, detected, replyLang, appTone == "cercano" ? "cercano" : "formal",
             detected == native ? null : () => ToNative(message),
             (notes, lang, tone) => chain.RunAsync(new ProcessRequest(notes, Actions.Reply,
-                Prompts.BuildReply(lang, tone, dict), dict, false, Context: message)),
-            ToNative);
+                Prompts.BuildReply(lang, tone, dict, Glossary.RuleFor(lang, native, _settings.Glossary)), dict, false, Context: message)),
+            ToNative, _settings.Signature, _settings.AddSignature);
         form.ShowDialog();
 
         if (form.Choice == PreviewChoice.Copy && form.DraftText != null)
         {
+            AddHistory($"Responder en {form.DraftLanguage?.ToLowerInvariant()}", message, form.DraftText);
             Clipboard.SetText(form.DraftText, TextDataFormat.UnicodeText);
             Notify("Respuesta copiada: pégala en tu correo con Ctrl+V.", ToolTipIcon.Info);
         }
@@ -279,6 +285,11 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     // ───────────────────────── Actualizaciones ─────────────────────────
+
+    private void AddHistory(string action, string original, string result)
+    {
+        if (_settings.HistoryEnabled) HistoryStore.Add(action, original, result);
+    }
 
     private async Task CheckForUpdatesAsync(bool manual)
     {
@@ -304,6 +315,10 @@ internal sealed class TrayApp : ApplicationContext
         catch (UserFacingException ex)
         {
             if (manual) Notify(ex.Message, ToolTipIcon.Warning);
+        }
+        finally
+        {
+            TrimMemory(); // la conexión con GitHub carga código de red que ya no hace falta en reposo
         }
     }
 

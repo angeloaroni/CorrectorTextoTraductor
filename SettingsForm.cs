@@ -42,6 +42,16 @@ internal sealed class SettingsForm : Form
     };
     private readonly ComboBox _translateTo = new() { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckedListBox _quickLangs = new() { Width = 260, Height = 150, CheckOnClick = true };
+    private readonly CheckBox _history = new() { Text = "Guardar historial (últimas 50, solo en este PC)", AutoSize = true };
+    private readonly TextBox _signature = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 110, Font = new Font("Segoe UI", 10f) };
+    private readonly CheckBox _addSignature = new() { Text = "Añadir la firma a las respuestas (se puede quitar en cada respuesta)", AutoSize = true };
+    private readonly DataGridView _glossary = new()
+    {
+        Width = 520, Height = 250, AllowUserToAddRows = true, AllowUserToDeleteRows = true, RowHeadersWidth = 24,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
+        EditMode = DataGridViewEditMode.EditOnEnter,
+    };
+    private List<string> _glossaryLangs = new();
     private readonly ComboBox _preview = new() { Width = 260, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _html = new() { Text = "Proteger el código HTML (solo corregir el texto visible)", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Iniciar con Windows", AutoSize = true };
@@ -84,11 +94,13 @@ internal sealed class SettingsForm : Form
             _work[p.Id] = (key, cfg.Model ?? p.DefaultModel, cfg.BaseUrl ?? p.DefaultBaseUrl);
         }
 
-        var tabs = new TabControl { Width = 560, Height = 400 };
+        var tabs = new TabControl { Width = 560, Height = 440, Multiline = true };
         tabs.TabPages.Add(BuildProviderTab());
         tabs.TabPages.Add(BuildFallbackTab());
         tabs.TabPages.Add(BuildHotkeysTab());
         tabs.TabPages.Add(BuildTranslateTab());
+        tabs.TabPages.Add(BuildReplyTab());
+        tabs.TabPages.Add(BuildGlossaryTab());
         tabs.TabPages.Add(BuildAppsTab());
         tabs.TabPages.Add(BuildCustomTab());
         tabs.TabPages.Add(BuildDictionaryTab());
@@ -97,7 +109,11 @@ internal sealed class SettingsForm : Form
         ok.Click += (_, _) => SaveAndClose();
         var cancel = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Width = 560 };
-        buttons.Controls.AddRange([cancel, ok]);
+        var export = new Button { Text = "Exportar configuración…", AutoSize = true };
+        export.Click += (_, _) => ExportConfig();
+        var import = new Button { Text = "Importar…", AutoSize = true };
+        import.Click += (_, _) => ImportConfig();
+        buttons.Controls.AddRange([cancel, ok, new Label { Width = 60 }, import, export]);
 
         var root = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         root.Controls.AddRange([tabs, _status, buttons]);
@@ -269,11 +285,12 @@ internal sealed class SettingsForm : Form
         _hkTranslate.Text = _settings.HotkeyTranslate;
         _hkReply.Text = _settings.HotkeyReply;
         _autoUpdate.Checked = _settings.AutoUpdate;
+        _history.Checked = _settings.HistoryEnabled;
         _html.Checked = _settings.HtmlAware;
         _startup.Checked = SettingsStore.GetStartWithWindows();
 
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        flow.Controls.AddRange([grid, _html, _startup, _autoUpdate, Hint(
+        flow.Controls.AddRange([grid, _html, _startup, _autoUpdate, _history, Hint(
             "Para cambiar un atajo, haz clic en la casilla y pulsa la combinación. Retroceso lo deja vacío (desactivado).\n" +
             "El menú de acciones aparece junto al cursor con todas las opciones: Corregir, Mejorar, Formal, Cercano, " +
             "Resumir, Desarrollar, Traducir y tus acciones propias.")]);
@@ -305,6 +322,117 @@ internal sealed class SettingsForm : Form
             "En la ventana de traducción puedes pulsar 1, 2, 3… para cambiar de idioma al instante.")]);
         page.Controls.Add(flow);
         return page;
+    }
+
+    private TabPage BuildReplyTab()
+    {
+        var page = Page("Respuestas");
+        // Las casillas de varias líneas de Windows necesitan "\r\n" para mostrar los saltos de línea.
+        _signature.Text = _settings.Signature.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        _signature.PlaceholderText = "Angelo\nDepartamento comercial\nMi Empresa S.L. · +34 600 000 000";
+        _addSignature.Checked = _settings.AddSignature;
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        flow.Controls.AddRange([
+            new Label { Text = "Firma para las respuestas a clientes:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3) },
+            _signature, _addSignature,
+            Hint("La respuesta se redacta en el idioma del cliente con su saludo y su despedida («Best regards,», " +
+                 "«Cordialement,»…), y debajo se añade esta firma tal cual la escribas. Escríbela con datos que valgan " +
+                 "para cualquier idioma (nombre, empresa, teléfono, web)."),
+        ]);
+        page.Controls.Add(flow);
+        return page;
+    }
+
+    private TabPage BuildGlossaryTab()
+    {
+        var page = Page("Glosario");
+        var native = Actions.IsKnownLanguage(_settings.TranslateTarget) ? _settings.TranslateTarget : "Español";
+        _glossaryLangs = _settings.TranslateLanguages.Where(l => Actions.IsKnownLanguage(l) && l != native).Distinct().ToList();
+        _glossary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = native + " (tu término)", FillWeight = 34 });
+        foreach (var l in _glossaryLangs)
+            _glossary.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = l, FillWeight = 22 });
+        foreach (var e in _settings.Glossary)
+        {
+            int i = _glossary.Rows.Add();
+            var row = _glossary.Rows[i];
+            row.Tag = e.Clone(); // conserva traducciones de idiomas que no se muestran
+            row.Cells[0].Value = e.Term;
+            for (int c = 0; c < _glossaryLangs.Count; c++)
+                row.Cells[c + 1].Value = e.Translations.GetValueOrDefault(_glossaryLangs[c], "");
+        }
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        flow.Controls.AddRange([
+            Hint("Términos que deben traducirse siempre igual: productos, piezas, secciones de tu web… Se usan al " +
+                 "traducir y al responder, en los dos sentidos (p. ej. «molde» → «mould» y al revés). Las columnas son tus idiomas " +
+                 "rápidos (Ajustes → Traducción). Para no traducir un nombre, usa el Diccionario."),
+            _glossary,
+        ]);
+        page.Controls.Add(flow);
+        return page;
+    }
+
+    private List<GlossaryEntry> ReadGlossary()
+    {
+        _glossary.EndEdit();
+        var list = new List<GlossaryEntry>();
+        foreach (DataGridViewRow r in _glossary.Rows)
+        {
+            if (r.IsNewRow) continue;
+            var term = (r.Cells[0].Value as string ?? "").Trim();
+            if (term.Length == 0) continue;
+            var e = (r.Tag as GlossaryEntry)?.Clone() ?? new GlossaryEntry();
+            e.Term = term;
+            for (int c = 0; c < _glossaryLangs.Count; c++)
+            {
+                var v = (r.Cells[c + 1].Value as string ?? "").Trim();
+                if (v.Length > 0) e.Translations[_glossaryLangs[c]] = v; else e.Translations.Remove(_glossaryLangs[c]);
+            }
+            list.Add(e);
+        }
+        return list;
+    }
+
+    private void ExportConfig()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Filter = ConfigTransfer.FileFilter, FileName = "CorrectorTexto.ctconfig.json",
+            Title = "Exportar configuración (sin API keys)",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var tmp = new AppSettings();
+        ApplyTo(tmp); // lo que ves ahora en la ventana, aunque no hayas guardado
+        ConfigTransfer.Export(tmp, dlg.FileName);
+        _status.ForeColor = Color.ForestGreen;
+        _status.Text = "Exportado: reglas de aplicaciones, diccionario, glosario, acciones propias e idiomas. " +
+                       "No incluye API keys, proveedores, atajos, firma ni historial.";
+    }
+
+    private void ImportConfig()
+    {
+        using var dlg = new OpenFileDialog { Filter = ConfigTransfer.FileFilter, Title = "Importar configuración" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var cfg = ConfigTransfer.Read(dlg.FileName);
+            if (MessageBox.Show(this,
+                    "Se añadirán a tu configuración las reglas, el diccionario, el glosario y las acciones propias del archivo " +
+                    "(lo que coincida se actualiza) y se usarán sus idiomas de traducción.\n" +
+                    "No se tocan tus API keys, proveedores, atajos, firma ni historial.\n\n¿Importar y guardar?",
+                    "Importar configuración", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            ApplyTo(_settings); // primero lo que tengas en pantalla
+            var summary = ConfigTransfer.Merge(_settings, cfg);
+            SettingsStore.Save(_settings);
+            MessageBox.Show(this, $"Importado: {summary}.\nLa ventana de Ajustes se cerrará para recargar los cambios.",
+                "Importar configuración", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex) when (ex is UserFacingException or IOException or UnauthorizedAccessException)
+        {
+            Error(ex.Message);
+        }
     }
 
     private TabPage BuildAppsTab()
@@ -517,6 +645,10 @@ internal sealed class SettingsForm : Form
         target.TranslateLanguages = _quickLangs.CheckedItems.Cast<string>()
             .Where(l => l != target.TranslateTarget).ToList();
         target.PreviewMode = PreviewModes[Math.Max(0, _preview.SelectedIndex)].Id;
+        target.HistoryEnabled = _history.Checked;
+        target.Signature = _signature.Text.Trim();
+        target.AddSignature = _addSignature.Checked;
+        target.Glossary = ReadGlossary();
         target.HtmlAware = _html.Checked;
         target.CustomActions = _custom.ToList();
         target.Dictionary = _dictionary.Lines.Select(l => l.Trim()).Where(l => l.Length > 0)
