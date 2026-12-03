@@ -45,24 +45,77 @@ internal static class SelectionService
         await Task.Delay(80); // margen para que la app recupere el foco del cuadro de texto
     }
 
-    /// <summary>Copia del portapapeles actual (todos los formatos que se puedan leer).</summary>
+    /// <summary>
+    /// Formatos que se guardan y restauran. Solo datos "planos" (texto, RTF, HTML, archivos, imágenes):
+    /// los formatos OLE de Office (objetos incrustados, enlaces, metarchivos, "DataObject"…) NO se copian,
+    /// porque volver a ponerlos en el portapapeles hace fallar a Windows (ole32.dll) y cierra la app
+    /// (pasaba al copiar en Outlook/Word).
+    /// </summary>
+    internal static readonly string[] SafeFormats =
+    [
+        DataFormats.UnicodeText, DataFormats.Text, DataFormats.Rtf, DataFormats.Html,
+        DataFormats.FileDrop, DataFormats.Bitmap, "PNG", DataFormats.CommaSeparatedValue,
+    ];
+
+    /// <summary>Copia propia de lo que hay en el portapapeles (solo formatos seguros).</summary>
     public static DataObject? BackupClipboard()
+    {
+        // Otras aplicaciones (Office, gestores de portapapeles…) pueden tener el portapapeles abierto un instante:
+        // reintentamos en vez de perder formatos.
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                var current = Clipboard.GetDataObject();
+                if (current == null) return null;
+                var available = current.GetFormats(false);
+                var backup = new DataObject();
+                foreach (var fmt in SafeFormats)
+                {
+                    if (!available.Contains(fmt)) continue;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        try
+                        {
+                            var copy = OwnedCopy(current.GetData(fmt, false));
+                            if (copy != null) { backup.SetData(fmt, false, copy); break; }
+                        }
+                        catch (System.Runtime.InteropServices.ExternalException) { /* ocupado: reintentar */ }
+                        catch { break; } // formato que no se puede leer: se ignora
+                        Thread.Sleep(25);
+                    }
+                }
+                return backup;
+            }
+            catch (System.Runtime.InteropServices.ExternalException) { Thread.Sleep(25); }
+            catch { return null; }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Duplica el dato para no guardar referencias a objetos de otra aplicación
+    /// (que pueden dejar de existir cuando esa aplicación cambia el portapapeles).
+    /// </summary>
+    internal static object? OwnedCopy(object? data) => data switch
+    {
+        string s => s,
+        string[] a => a.ToArray(),
+        MemoryStream ms => new MemoryStream(ms.ToArray()),
+        Stream st => CopyStream(st),
+        Image img => new Bitmap(img),
+        _ => null, // cualquier otro tipo (objetos COM, etc.) no se guarda
+    };
+
+    private static MemoryStream? CopyStream(Stream s)
     {
         try
         {
-            var current = Clipboard.GetDataObject();
-            if (current == null) return null;
-            var backup = new DataObject();
-            foreach (var fmt in current.GetFormats(false))
-            {
-                try
-                {
-                    var data = current.GetData(fmt, false);
-                    if (data != null) backup.SetData(fmt, false, data);
-                }
-                catch { /* algunos formatos no se pueden leer; se ignoran */ }
-            }
-            return backup;
+            var m = new MemoryStream();
+            if (s.CanSeek) s.Position = 0;
+            s.CopyTo(m);
+            m.Position = 0;
+            return m;
         }
         catch { return null; }
     }

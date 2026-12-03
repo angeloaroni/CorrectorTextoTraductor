@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>CorrectorTexto</AssemblyName>
     <RootNamespace>CorrectorTexto</RootNamespace>
-    <Version>1.7.0</Version>
+    <Version>1.7.1</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
 
     <!-- Bajo consumo: GC de estación de trabajo sin hilo concurrente -->
