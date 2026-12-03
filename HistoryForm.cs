@@ -1,7 +1,7 @@
 namespace CorrectorTexto;
 
 /// <summary>Ventana "Historial": últimas correcciones, traducciones y respuestas, con su original.</summary>
-internal sealed class HistoryForm : Form
+internal sealed class HistoryForm : ThemedForm
 {
     private readonly ListView _list;
     private readonly RichTextBox _original;
@@ -14,7 +14,7 @@ internal sealed class HistoryForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.Sizable;
         MinimizeBox = false;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(9.5f);
         Size = new Size(860, 600);
         MinimumSize = new Size(600, 400);
         KeyPreview = true;
@@ -69,11 +69,11 @@ internal sealed class HistoryForm : Form
         Reload();
     }
 
-    private static Label Header(string t) => new() { Text = t, AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3) };
+    private static Label Header(string t) => new() { Text = t, AutoSize = true, Font = Theme.UiFont(9.5f, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3) };
 
     private static RichTextBox Box() => new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, BackColor = SystemColors.Window, Font = new Font("Segoe UI", 10.5f), DetectUrls = false,
+        Dock = DockStyle.Fill, ReadOnly = true, BackColor = Theme.Current.Surface, Font = Theme.UiFont(10.5f), DetectUrls = false,
     };
 
     private void Reload()

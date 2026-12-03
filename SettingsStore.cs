@@ -88,6 +88,9 @@ internal sealed class AppSettings
     /// <summary>Guardar las últimas correcciones en el historial (solo en este PC).</summary>
     public bool HistoryEnabled { get; set; } = true;
 
+    /// <summary>Acciones usadas recientemente en la paleta (claves de ActionPalette.KeyFor), la más reciente primero.</summary>
+    public List<string> RecentActions { get; set; } = new();
+
     // Campos de la versión 1.0 (solo Claude). Se leen para migrar y ya no se escriben.
     [JsonPropertyName("ApiKeyProtected"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LegacyApiKeyProtected { get; set; }
@@ -114,9 +117,9 @@ internal sealed class AppSettings
 
 internal static class SettingsStore
 {
-    private static readonly string Dir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CorrectorTexto");
-    private static readonly string FilePath = Path.Combine(Dir, "settings.json");
+    /// <summary>Ruta de settings.json (configurable para que las pruebas no toquen los ajustes reales).</summary>
+    public static string FilePath { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CorrectorTexto", "settings.json");
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -138,7 +141,7 @@ internal static class SettingsStore
 
     public static void Save(AppSettings s)
     {
-        Directory.CreateDirectory(Dir);
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(s, JsonOpts));
     }
 

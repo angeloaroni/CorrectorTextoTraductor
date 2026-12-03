@@ -4,7 +4,7 @@ namespace CorrectorTexto;
 /// Ventana de traducción: muestra la traducción y permite cambiar de idioma al instante con
 /// las teclas 1, 2, 3… (o los botones). Las traducciones ya hechas se guardan para no repetirlas.
 /// </summary>
-internal sealed class TranslationForm : Form
+internal sealed class TranslationForm : ThemedForm
 {
     private readonly string _original;
     private readonly Func<string, Task<ProcessResult>> _translate;
@@ -39,7 +39,7 @@ internal sealed class TranslationForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         KeyPreview = true;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(9.5f);
         Size = new Size(640, 440);
         MinimumSize = new Size(460, 280);
 
@@ -47,7 +47,7 @@ internal sealed class TranslationForm : Form
         var langRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 6, 6, 0), WrapContents = true };
         langRow.Controls.Add(new Label
         {
-            AutoSize = true, Margin = new Padding(3, 8, 6, 3), ForeColor = Color.DimGray,
+            AutoSize = true, Margin = new Padding(3, 8, 6, 3), ForeColor = Theme.Current.SubtleText,
             Text = (detected != null ? $"Original en {detected.ToLowerInvariant()}" : "Original") + "  →  traducir a:",
         });
         for (int i = 0; i < languages.Count; i++)
@@ -61,15 +61,15 @@ internal sealed class TranslationForm : Form
 
         _info = new Label
         {
-            Dock = DockStyle.Top, AutoSize = false, Height = 40, Padding = new Padding(10, 4, 10, 0), ForeColor = Color.DimGray,
+            Dock = DockStyle.Top, AutoSize = false, Height = 40, Padding = new Padding(10, 4, 10, 0), ForeColor = Theme.Current.SubtleText,
         };
 
         _box = new RichTextBox
         {
-            Dock = DockStyle.Fill, ReadOnly = true, BackColor = SystemColors.Window, BorderStyle = BorderStyle.None,
-            Font = new Font("Segoe UI", 11f), DetectUrls = false,
+            Dock = DockStyle.Fill, ReadOnly = true, BackColor = Theme.Current.Surface, BorderStyle = BorderStyle.None,
+            Font = Theme.UiFont(11f), DetectUrls = false,
         };
-        var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), BackColor = SystemColors.Window };
+        var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), BackColor = Theme.Current.Surface };
         holder.Controls.Add(_box);
 
         _showOriginal = new CheckBox { Text = "Ver el texto original", AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
@@ -100,7 +100,7 @@ internal sealed class TranslationForm : Form
         }
         else
         {
-            _box.ForeColor = Color.DimGray;
+            _box.ForeColor = Theme.Current.SubtleText;
             _box.Text = languages.Count > 0
                 ? $"Pulsa {string.Join(", ", Enumerable.Range(1, languages.Count))} para elegir el idioma de la traducción."
                 : "No hay idiomas configurados. Añádelos en Ajustes → Traducción.";
@@ -148,7 +148,7 @@ internal sealed class TranslationForm : Form
 
         int id = ++_requestId;
         _replace.Enabled = _copy.Enabled = false;
-        _box.ForeColor = Color.DimGray;
+        _box.ForeColor = Theme.Current.SubtleText;
         _box.Text = $"Traduciendo al {label.ToLowerInvariant()}…";
         _info.Text = "";
         try
@@ -160,7 +160,7 @@ internal sealed class TranslationForm : Form
         catch (UserFacingException ex)
         {
             if (id != _requestId) return;
-            _box.ForeColor = Color.Firebrick;
+            _box.ForeColor = Theme.Current.Danger;
             _box.Text = ex.Message;
         }
     }
@@ -169,12 +169,12 @@ internal sealed class TranslationForm : Form
     {
         if (_showOriginal.Checked)
         {
-            _box.ForeColor = SystemColors.WindowText;
+            _box.ForeColor = Theme.Current.Text;
             _box.Text = _original;
             return;
         }
         if (_currentLabel == null || !_cache.TryGetValue(_currentLabel, out var r)) return;
-        _box.ForeColor = SystemColors.WindowText;
+        _box.ForeColor = Theme.Current.Text;
         _box.Text = r.Text;
         _replace.Enabled = _copy.Enabled = true;
         _info.Text = $"Traducción al {_currentLabel.ToLowerInvariant()} · Proveedor: {r.ProviderName}" +

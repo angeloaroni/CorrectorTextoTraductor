@@ -28,6 +28,7 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DefaultGroupName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\assets\CorrectorTexto.ico
 UninstallDisplayName={#AppName}
 OutputDir=..\artifacts
 OutputBaseFilename=CorrectorTexto-Setup-{#AppVersion}

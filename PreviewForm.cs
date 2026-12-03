@@ -3,7 +3,7 @@ namespace CorrectorTexto;
 internal enum PreviewChoice { Cancel, Replace, Copy }
 
 /// <summary>Vista previa: muestra los cambios (rojo tachado / verde) y deja Reemplazar, Copiar o Cancelar.</summary>
-internal sealed class PreviewForm : Form
+internal sealed class PreviewForm : ThemedForm
 {
     private readonly RichTextBox _box;
     private readonly CheckBox _onlyResult;
@@ -26,7 +26,7 @@ internal sealed class PreviewForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         KeyPreview = true;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(9.5f);
         Size = new Size(620, 420);
         MinimumSize = new Size(420, 260);
 
@@ -37,7 +37,7 @@ internal sealed class PreviewForm : Form
             AutoSize = false,
             Height = failures.Count > 0 ? 44 : 26,
             Padding = new Padding(8, 6, 8, 0),
-            ForeColor = Color.DimGray,
+            ForeColor = Theme.Current.SubtleText,
             Text = (changes switch
             {
                 0 => "Sin cambios.",
@@ -51,9 +51,9 @@ internal sealed class PreviewForm : Form
         {
             Dock = DockStyle.Fill,
             ReadOnly = true,
-            BackColor = SystemColors.Window,
+            BackColor = Theme.Current.Surface,
             BorderStyle = BorderStyle.None,
-            Font = new Font("Segoe UI", 11f),
+            Font = Theme.UiFont(11f),
             DetectUrls = false,
         };
 
@@ -77,7 +77,7 @@ internal sealed class PreviewForm : Form
         };
         bottom.Controls.AddRange([cancel, copy, replace, _onlyResult]);
 
-        var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), BackColor = SystemColors.Window };
+        var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 4, 10, 4), BackColor = Theme.Current.Surface };
         holder.Controls.Add(_box);
 
         Controls.Add(holder);
@@ -112,18 +112,18 @@ internal sealed class PreviewForm : Form
             switch (kind)
             {
                 case DiffKind.Removed:
-                    _box.SelectionColor = Color.FromArgb(185, 28, 28);
-                    _box.SelectionBackColor = Color.FromArgb(254, 226, 226);
+                    _box.SelectionColor = Theme.DiffRemovedText;
+                    _box.SelectionBackColor = Theme.DiffRemovedBack;
                     _box.SelectionFont = strike;
                     break;
                 case DiffKind.Added:
-                    _box.SelectionColor = Color.FromArgb(21, 128, 61);
-                    _box.SelectionBackColor = Color.FromArgb(220, 252, 231);
+                    _box.SelectionColor = Theme.DiffAddedText;
+                    _box.SelectionBackColor = Theme.DiffAddedBack;
                     _box.SelectionFont = _box.Font;
                     break;
                 default:
-                    _box.SelectionColor = SystemColors.WindowText;
-                    _box.SelectionBackColor = SystemColors.Window;
+                    _box.SelectionColor = Theme.Current.Text;
+                    _box.SelectionBackColor = Theme.Current.Surface;
                     _box.SelectionFont = _box.Font;
                     break;
             }

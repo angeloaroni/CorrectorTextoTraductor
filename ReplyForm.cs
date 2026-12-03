@@ -4,7 +4,7 @@ namespace CorrectorTexto;
 /// Responder en el idioma del cliente: muestra su mensaje (traducido a tu idioma), escribes tu respuesta
 /// en español (vale con notas) y se redacta en el idioma del cliente. "Ver en español" comprueba lo que dice.
 /// </summary>
-internal sealed class ReplyForm : Form
+internal sealed class ReplyForm : ThemedForm
 {
     private readonly string _message;
     private readonly Func<Task<ProcessResult>>? _translateMessage;
@@ -59,7 +59,7 @@ internal sealed class ReplyForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         KeyPreview = true;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(9.5f);
         Size = new Size(720, 680);
         MinimumSize = new Size(520, 520);
         Padding = new Padding(10);
@@ -87,7 +87,7 @@ internal sealed class ReplyForm : Form
         _notes = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true,
-            Font = new Font("Segoe UI", 10.5f),
+            Font = Theme.UiFont(10.5f),
             PlaceholderText = "Ej.: gracias, el pedido sale mañana por transportista, llegará en 3-4 días; adjunto factura",
         };
 
@@ -122,11 +122,11 @@ internal sealed class ReplyForm : Form
         _showSpanish.CheckedChanged += async (_, _) => await RenderReplyAsync();
         replyHeader.Controls.Add(_showSpanish);
         _replyBox = ReadOnlyBox();
-        _replyBox.ForeColor = Color.DimGray;
+        _replyBox.ForeColor = Theme.Current.SubtleText;
         _replyBox.Text = "Escribe arriba qué quieres responder y pulsa Redactar (Ctrl+Enter).";
 
         // 5) Botones
-        _status = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(3, 9, 3, 3) };
+        _status = new Label { AutoSize = true, ForeColor = Theme.Current.SubtleText, Margin = new Padding(3, 9, 3, 3) };
         _copy = new Button { Text = "Copiar (Enter)", AutoSize = true, Enabled = false };
         _copy.Click += (_, _) => Finish(PreviewChoice.Copy);
         var close = new Button { Text = "Cerrar (Esc)", AutoSize = true };
@@ -151,19 +151,19 @@ internal sealed class ReplyForm : Form
         _messageBox.Text = message;
         if (translateMessage != null)
         {
-            _messageBox.ForeColor = Color.DimGray;
+            _messageBox.ForeColor = Theme.Current.SubtleText;
             _messageBox.Text = "Traduciendo el mensaje…\n\n" + message;
         }
     }
 
     private static Label Bold(string text) => new()
     {
-        Text = text, AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3),
+        Text = text, AutoSize = true, Font = Theme.UiFont(9.5f, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3),
     };
 
     private static RichTextBox ReadOnlyBox() => new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, BackColor = SystemColors.Window, Font = new Font("Segoe UI", 10.5f), DetectUrls = false,
+        Dock = DockStyle.Fill, ReadOnly = true, BackColor = Theme.Current.Surface, Font = Theme.UiFont(10.5f), DetectUrls = false,
     };
 
     protected override async void OnShown(EventArgs e)
@@ -185,7 +185,7 @@ internal sealed class ReplyForm : Form
 
     private void RenderMessage()
     {
-        _messageBox.ForeColor = SystemColors.WindowText;
+        _messageBox.ForeColor = Theme.Current.Text;
         _messageBox.Text = _showOriginal.Checked || _messageTranslation == null ? _message : _messageTranslation;
     }
 
@@ -210,7 +210,7 @@ internal sealed class ReplyForm : Form
         var notes = _notes.Text.Trim();
         if (notes.Length == 0)
         {
-            _status.ForeColor = Color.Firebrick;
+            _status.ForeColor = Theme.Current.Danger;
             _status.Text = "Escribe primero qué quieres responder.";
             _notes.Focus();
             return;
@@ -220,9 +220,9 @@ internal sealed class ReplyForm : Form
         var tone = Tones[Math.Max(0, _tone.SelectedIndex)].Id;
         _draftButton.Enabled = _copy.Enabled = _showSpanish.Enabled = false;
         _showSpanish.Checked = false;
-        _status.ForeColor = Color.DimGray;
+        _status.ForeColor = Theme.Current.SubtleText;
         _status.Text = "";
-        _replyBox.ForeColor = Color.DimGray;
+        _replyBox.ForeColor = Theme.Current.SubtleText;
         _replyBox.Text = $"Redactando en {lang.ToLowerInvariant()}…";
         try
         {
@@ -238,7 +238,7 @@ internal sealed class ReplyForm : Form
         catch (UserFacingException ex)
         {
             if (id != _draftRequest) return;
-            _replyBox.ForeColor = Color.Firebrick;
+            _replyBox.ForeColor = Theme.Current.Danger;
             _replyBox.Text = ex.Message;
         }
         finally
@@ -254,7 +254,7 @@ internal sealed class ReplyForm : Form
             ? _draftBody!.TrimEnd() + "\n\n" + _signature
             : _draftBody;
         _showSpanish.Checked = false;
-        _replyBox.ForeColor = SystemColors.WindowText;
+        _replyBox.ForeColor = Theme.Current.Text;
         _replyBox.Text = _draftText;
     }
 
@@ -263,14 +263,14 @@ internal sealed class ReplyForm : Form
         if (_draftText == null) return;
         if (!_showSpanish.Checked)
         {
-            _replyBox.ForeColor = SystemColors.WindowText;
+            _replyBox.ForeColor = Theme.Current.Text;
             _replyBox.Text = _draftText;
             return;
         }
         var draft = _draftText;
         if (!_backCache.TryGetValue(draft, out var spanish))
         {
-            _replyBox.ForeColor = Color.DimGray;
+            _replyBox.ForeColor = Theme.Current.SubtleText;
             _replyBox.Text = "Traduciendo la respuesta al español…";
             try { spanish = (await _backTranslate(draft)).Text; }
             catch (UserFacingException ex) { spanish = "No se pudo traducir: " + ex.Message; }
@@ -278,7 +278,7 @@ internal sealed class ReplyForm : Form
         }
         if (_showSpanish.Checked && _draftText == draft)
         {
-            _replyBox.ForeColor = Color.FromArgb(70, 70, 70);
+            _replyBox.ForeColor = Theme.Current.SubtleText;
             _replyBox.Text = spanish;
         }
     }

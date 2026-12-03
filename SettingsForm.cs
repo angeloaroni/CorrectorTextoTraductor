@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace CorrectorTexto;
 
 /// <summary>Ventana de ajustes con pestañas (solo se crea cuando la abres; se libera al cerrarla).</summary>
-internal sealed class SettingsForm : Form
+internal sealed class SettingsForm : ThemedForm
 {
     private readonly AppSettings _settings;
 
@@ -13,7 +13,7 @@ internal sealed class SettingsForm : Form
 
     // Pestaña Proveedor
     private readonly ComboBox _provider = new() { Width = 380, DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly Label _providerNotes = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(380, 0) };
+    private readonly Label _providerNotes = new() { AutoSize = true, ForeColor = Theme.Current.SubtleText, MaximumSize = new Size(380, 0) };
     private readonly TextBox _apiKey = new() { UseSystemPasswordChar = true, Width = 320 };
     private readonly LinkLabel _keyLink = new() { Text = "Conseguir API key", AutoSize = true };
     private readonly ComboBox _model = new() { Width = 380, DropDownStyle = ComboBoxStyle.DropDown };
@@ -38,17 +38,17 @@ internal sealed class SettingsForm : Form
     {
         Width = 500, Height = 220, AllowUserToAddRows = true, AllowUserToDeleteRows = true, RowHeadersWidth = 24,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        BackgroundColor = SystemColors.Window, EditMode = DataGridViewEditMode.EditOnEnter,
+        BackgroundColor = Theme.Current.Surface, EditMode = DataGridViewEditMode.EditOnEnter,
     };
     private readonly ComboBox _translateTo = new() { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckedListBox _quickLangs = new() { Width = 260, Height = 150, CheckOnClick = true };
     private readonly CheckBox _history = new() { Text = "Guardar historial (últimas 50, solo en este PC)", AutoSize = true };
-    private readonly TextBox _signature = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 110, Font = new Font("Segoe UI", 10f) };
+    private readonly TextBox _signature = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 110, Font = Theme.UiFont(10f) };
     private readonly CheckBox _addSignature = new() { Text = "Añadir la firma a las respuestas (se puede quitar en cada respuesta)", AutoSize = true };
     private readonly DataGridView _glossary = new()
     {
         Width = 520, Height = 250, AllowUserToAddRows = true, AllowUserToDeleteRows = true, RowHeadersWidth = 24,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = Theme.Current.Surface,
         EditMode = DataGridViewEditMode.EditOnEnter,
     };
     private List<string> _glossaryLangs = new();
@@ -63,7 +63,7 @@ internal sealed class SettingsForm : Form
     // Pestaña Diccionario
     private readonly TextBox _dictionary = new() { Multiline = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 200, AcceptsReturn = true };
 
-    private readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(520, 0) };
+    private readonly Label _status = new() { AutoSize = true, ForeColor = Theme.Current.SubtleText, MaximumSize = new Size(520, 0) };
 
     private static readonly (string Id, string Label)[] PreviewModes =
     [
@@ -83,7 +83,7 @@ internal sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Font = new Font("Segoe UI", 9f);
+        Font = Theme.UiFont(9f);
         Padding = new Padding(10);
 
         foreach (var p in ProviderCatalog.All)
@@ -94,7 +94,12 @@ internal sealed class SettingsForm : Form
             _work[p.Id] = (key, cfg.Model ?? p.DefaultModel, cfg.BaseUrl ?? p.DefaultBaseUrl);
         }
 
-        var tabs = new TabControl { Width = 560, Height = 440, Multiline = true };
+        // Pestañas sin cabecera (FlatButtons + alto 1 px): se navega con la barra lateral, al estilo de Windows 11.
+        var tabs = new TabControl
+        {
+            Width = 560, Height = 440, Appearance = TabAppearance.FlatButtons,
+            ItemSize = new Size(0, 1), SizeMode = TabSizeMode.Fixed, Margin = new Padding(0),
+        };
         tabs.TabPages.Add(BuildProviderTab());
         tabs.TabPages.Add(BuildFallbackTab());
         tabs.TabPages.Add(BuildHotkeysTab());
@@ -108,15 +113,24 @@ internal sealed class SettingsForm : Form
         var ok = new Button { Text = "Guardar", AutoSize = true };
         ok.Click += (_, _) => SaveAndClose();
         var cancel = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Width = 560 };
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Width = 560 + SidebarWidth + 6 };
         var export = new Button { Text = "Exportar configuración…", AutoSize = true };
         export.Click += (_, _) => ExportConfig();
         var import = new Button { Text = "Importar…", AutoSize = true };
         import.Click += (_, _) => ImportConfig();
         buttons.Controls.AddRange([cancel, ok, new Label { Width = 60 }, import, export]);
 
+        // El TabControl siempre pinta un marco claro: lo metemos en un panel algo más pequeño que lo recorta.
+        var sidebar = BuildSidebar(tabs);
+        var clip = new Panel { Size = new Size(552, 434), Margin = Padding.Empty };
+        tabs.Location = new Point(-4, -7);
+        tabs.Size = new Size(560, 445);
+        clip.Controls.Add(tabs);
+        var content = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        content.Controls.AddRange([sidebar, clip]);
+
         var root = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        root.Controls.AddRange([tabs, _status, buttons]);
+        root.Controls.AddRange([content, _status, buttons]);
         Controls.Add(root);
 
         AcceptButton = ok;
@@ -127,9 +141,83 @@ internal sealed class SettingsForm : Form
 
     private static TabPage Page(string title) => new(title) { Padding = new Padding(10), UseVisualStyleBackColor = true };
 
+    private const int SidebarWidth = 190;
+
+    private static readonly Dictionary<string, string> SectionIcons = new()
+    {
+        ["Proveedor"] = "",          // nube
+        ["Respaldo"] = "",           // escudo
+        ["Atajos y menú"] = "",      // teclado
+        ["Traducción"] = FluentIcons.Globe,
+        ["Respuestas"] = FluentIcons.Reply,
+        ["Glosario"] = "",           // diccionario
+        ["Aplicaciones"] = "",       // todas las apps
+        ["Acciones propias"] = FluentIcons.Star,
+        ["Diccionario"] = "",        // tipografía
+    };
+
+    /// <summary>Barra lateral con iconos que sustituye a las cabeceras de las pestañas.</summary>
+    private Control BuildSidebar(TabControl tabs)
+    {
+        var list = new ListBox
+        {
+            Width = SidebarWidth, Height = tabs.Height, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 38,
+            BorderStyle = BorderStyle.None, IntegralHeight = false, Tag = "keep-colors", Margin = new Padding(0, 0, 6, 0),
+        };
+        foreach (TabPage page in tabs.TabPages) list.Items.Add(page.Text);
+
+        list.DrawItem += (_, e) =>
+        {
+            if (e.Index < 0) return;
+            var p = Theme.Current;
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (var bg = new SolidBrush(p.Window)) g.FillRectangle(bg, e.Bounds);
+            var r = new Rectangle(e.Bounds.X + 2, e.Bounds.Y + 2, e.Bounds.Width - 4, e.Bounds.Height - 4);
+            if (selected)
+            {
+                using var sel = new SolidBrush(p.SurfaceAlt);
+                using var path = RoundRect(r, 6);
+                g.FillPath(sel, path);
+                using var accent = new SolidBrush(p.Accent);
+                using var bar = RoundRect(new Rectangle(r.X, r.Y + 9, 3, r.Height - 18), 1);
+                g.FillPath(accent, bar);
+            }
+            var name = (string)list.Items[e.Index];
+            using var iconFont = FluentIcons.Font(11f);
+            using var textFont = Theme.UiFont(9.5f, selected ? FontStyle.Bold : FontStyle.Regular);
+            using var fg = new SolidBrush(p.Text);
+            g.DrawString(SectionIcons.GetValueOrDefault(name, FluentIcons.Settings), iconFont, fg, r.X + 12, r.Y + 8);
+            g.DrawString(name, textFont, fg, r.X + 40, r.Y + 7);
+        };
+        list.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex >= 0) tabs.SelectedIndex = list.SelectedIndex; };
+        tabs.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex != tabs.SelectedIndex) list.SelectedIndex = tabs.SelectedIndex; };
+        list.HandleCreated += (_, _) =>
+        {
+            list.BackColor = Theme.Current.Window;
+            list.SelectedIndex = Math.Max(0, tabs.SelectedIndex);
+        };
+        list.SelectedIndex = 0;
+        return list;
+    }
+
+    private static System.Drawing.Drawing2D.GraphicsPath RoundRect(Rectangle r, int radius)
+    {
+        var path = new System.Drawing.Drawing2D.GraphicsPath();
+        int d = radius * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
     private static Label Hint(string text) => new()
     {
-        AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Color.DimGray, Text = text, Margin = new Padding(3, 8, 3, 3),
+        AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Theme.Current.SubtleText, Text = text, Margin = new Padding(3, 8, 3, 3),
     };
 
     private TabPage BuildProviderTab()
@@ -403,7 +491,7 @@ internal sealed class SettingsForm : Form
         var tmp = new AppSettings();
         ApplyTo(tmp); // lo que ves ahora en la ventana, aunque no hayas guardado
         ConfigTransfer.Export(tmp, dlg.FileName);
-        _status.ForeColor = Color.ForestGreen;
+        _status.ForeColor = Theme.Current.Success;
         _status.Text = "Exportado: reglas de aplicaciones, diccionario, glosario, acciones propias e idiomas. " +
                        "No incluye API keys, proveedores, atajos, firma ni historial.";
     }
@@ -602,7 +690,7 @@ internal sealed class SettingsForm : Form
 
     private static TextBox HotkeyBox()
     {
-        var tb = new TextBox { Width = 170, ReadOnly = true, BackColor = SystemColors.Window, ShortcutsEnabled = false };
+        var tb = new TextBox { Width = 170, ReadOnly = true, BackColor = Theme.Current.Surface, ShortcutsEnabled = false };
         tb.KeyDown += (_, e) =>
         {
             e.SuppressKeyPress = true;
@@ -657,7 +745,7 @@ internal sealed class SettingsForm : Form
 
     private async Task TestAsync()
     {
-        _status.ForeColor = Color.DimGray;
+        _status.ForeColor = Theme.Current.SubtleText;
         _status.Text = $"Probando {ProviderCatalog.ShortName(_current)}…";
         UseWaitCursor = true;
         const string sample = "ola, esto es una prueva de el corector";
@@ -668,12 +756,12 @@ internal sealed class SettingsForm : Form
             var svc = ProviderCatalog.Create(tmp, _current.Id);
             var req = new ProcessRequest(sample, Actions.Correct, Prompts.Build(Actions.Correct, [], false), [], false);
             var r = await svc.ProcessAsync(req);
-            _status.ForeColor = Color.ForestGreen;
+            _status.ForeColor = Theme.Current.Success;
             _status.Text = $"¡Funciona! «{sample}» → «{r}»";
         }
         catch (Exception ex)
         {
-            _status.ForeColor = Color.Firebrick;
+            _status.ForeColor = Theme.Current.Danger;
             _status.Text = "Error: " + (ex is UserFacingException ? ex.Message : ex.GetType().Name + ": " + ex.Message);
         }
         finally
@@ -713,18 +801,18 @@ internal sealed class SettingsForm : Form
 
     private void Error(string msg)
     {
-        _status.ForeColor = Color.Firebrick;
+        _status.ForeColor = Theme.Current.Danger;
         _status.Text = msg;
     }
 }
 
 /// <summary>Diálogo para crear o editar una acción propia.</summary>
-internal sealed class CustomActionForm : Form
+internal sealed class CustomActionForm : ThemedForm
 {
     private readonly TextBox _name = new() { Width = 400 };
     private readonly TextBox _instruction = new() { Width = 400, Height = 140, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true };
-    private readonly TextBox _hotkey = new() { Width = 170, ReadOnly = true, BackColor = SystemColors.Window, ShortcutsEnabled = false };
-    private readonly Label _error = new() { AutoSize = true, ForeColor = Color.Firebrick };
+    private readonly TextBox _hotkey = new() { Width = 170, ReadOnly = true, BackColor = Theme.Current.Surface, ShortcutsEnabled = false };
+    private readonly Label _error = new() { AutoSize = true, ForeColor = Theme.Current.Danger };
 
     public static bool Edit(IWin32Window owner, CustomAction ca)
     {
@@ -756,7 +844,7 @@ internal sealed class CustomActionForm : Form
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Font = new Font("Segoe UI", 9f);
+        Font = Theme.UiFont(9f);
         Padding = new Padding(12);
 
         _name.Text = ca.Name;

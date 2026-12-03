@@ -17,7 +17,7 @@ Selecciona texto en cualquier sitio y pulsa un atajo:
 
 | Atajo | Acción |
 |---|---|
-| `Ctrl+Alt+Q` | **Menú de acciones** junto al cursor, con vista previa de los cambios (configurable) |
+| `Ctrl+Alt+Q` | **Paleta de comandos** junto al cursor: escribe para buscar ("ingl" → Traducir al inglés), ↑↓ y Enter; arriba, las acciones usadas recientemente |
 | `Ctrl+Alt+C` | Corregir ortografía, tildes y gramática (sin cambiar estilo) |
 | `Ctrl+Alt+M` | Mejorar la redacción |
 | `Ctrl+Alt+F` | Versión formal / profesional |
@@ -25,6 +25,10 @@ Selecciona texto en cualquier sitio y pulsa un atajo:
 | `Ctrl+Alt+R` | **Responder** al mensaje de un cliente en su idioma |
 
 El menú incluye además: Cercano, Resumir, Desarrollar, Traducir (7 idiomas), Responder y tus **acciones propias**.
+
+La app sigue el **modo claro u oscuro de Windows** (ventanas, barra de título y menús), con esquinas
+redondeadas e iconos Fluent de Windows 11. El icono de la bandeja indica el estado: ✓ normal, girando
+mientras trabaja, ❚❚ en pausa y rojo unos segundos si hay un error.
 
 - **Vista previa**: rojo tachado = se quita, verde = se añade. **Enter** reemplaza, **Copiar**, **Esc** cancela.
   Con los atajos directos el texto se sustituye solo; **Ctrl+Z** en la aplicación lo deshace.

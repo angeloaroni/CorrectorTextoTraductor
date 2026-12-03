@@ -1,7 +1,7 @@
 namespace CorrectorTexto;
 
 /// <summary>Ventana "Uso": peticiones por proveedor hoy y este mes, fallos, tokens, límite restante y coste estimado.</summary>
-internal sealed class UsageForm : Form
+internal sealed class UsageForm : ThemedForm
 {
     public UsageForm()
     {
@@ -9,7 +9,7 @@ internal sealed class UsageForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.Sizable;
         MinimizeBox = false;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(9.5f);
         Size = new Size(820, 320);
         MinimumSize = new Size(600, 220);
 
@@ -29,7 +29,7 @@ internal sealed class UsageForm : Form
 
         var note = new Label
         {
-            Dock = DockStyle.Bottom, AutoSize = false, Height = 52, Padding = new Padding(8, 6, 8, 0), ForeColor = Color.DimGray,
+            Dock = DockStyle.Bottom, AutoSize = false, Height = 52, Padding = new Padding(8, 6, 8, 0), ForeColor = Theme.Current.SubtleText,
             Text = "El límite restante solo aparece si el proveedor lo informa (p. ej. Groq), con la hora del último dato. " +
                    "El coste es una estimación para Claude; los proveedores gratuitos no tienen coste. " +
                    "Los datos se guardan solo en este PC.",

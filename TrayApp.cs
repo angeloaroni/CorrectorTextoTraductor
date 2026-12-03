@@ -17,32 +17,42 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 24 * 60 * 60 * 1000 };
     private ReleaseInfo? _pendingUpdate;
     private Action? _balloonAction;
+    private readonly ContextMenuStrip _menu;
+    private readonly System.Windows.Forms.Timer _spinTimer = new() { Interval = 110 };
+    private readonly System.Windows.Forms.Timer _errorTimer = new() { Interval = 6000 };
+    private int _spinFrame;
+    private bool _showingError;
 
     public TrayApp()
     {
-        _pauseItem = new ToolStripMenuItem("Pausar", null, (_, _) => TogglePause());
-        var menu = new ContextMenuStrip();
-        _updateItem = new ToolStripMenuItem("Actualizar", null, async (_, _) => await InstallUpdateAsync()) { Visible = false, Font = new Font(SystemFonts.MenuFont!, FontStyle.Bold) };
+        _pauseItem = new ToolStripMenuItem("Pausar", null, (_, _) => TogglePause()) { Tag = FluentIcons.Pause };
+        var menu = _menu = new ContextMenuStrip { Renderer = new ThemedMenuRenderer(), Font = Theme.UiFont(9.5f), Padding = new Padding(2, 4, 2, 4) };
+        _updateItem = new ToolStripMenuItem("Actualizar", null, async (_, _) => await InstallUpdateAsync())
+            { Visible = false, Font = Theme.UiFont(9.5f, FontStyle.Bold), Tag = FluentIcons.Download };
         menu.Items.Add(_updateItem);
-        menu.Items.Add("Ajustes…", null, (_, _) => OpenSettings());
-        menu.Items.Add("Historial…", null, (_, _) => { using var f = new HistoryForm(); f.ShowDialog(); TrimMemory(); });
-        menu.Items.Add("Uso…", null, (_, _) => { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); });
+        menu.Items.Add(new ToolStripMenuItem("Ajustes…", null, (_, _) => OpenSettings()) { Tag = FluentIcons.Settings });
+        menu.Items.Add(new ToolStripMenuItem("Historial…", null, (_, _) => { using var f = new HistoryForm(); f.ShowDialog(); TrimMemory(); }) { Tag = FluentIcons.History });
+        menu.Items.Add(new ToolStripMenuItem("Uso…", null, (_, _) => { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); }) { Tag = FluentIcons.Chart });
         menu.Items.Add(_pauseItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add($"Buscar actualizaciones (v{Updater.Current})", null, async (_, _) => await CheckForUpdatesAsync(manual: true));
-        menu.Items.Add("Salir", null, (_, _) => ExitThread());
+        menu.Items.Add(new ToolStripMenuItem($"Buscar actualizaciones (v{Updater.Current})", null, async (_, _) => await CheckForUpdatesAsync(manual: true)) { Tag = FluentIcons.Refresh });
+        menu.Items.Add(new ToolStripMenuItem("Salir", null, (_, _) => ExitThread()) { Tag = FluentIcons.Close });
+        RefreshMenuIcons();
+        Theme.Changed += () => { RefreshMenuIcons(); _menu.Invalidate(); };
 
         _tray = new NotifyIcon
         {
-            Icon = CreateIcon(),
+            Icon = AppIcons.Tray(TrayState.Normal),
             Text = "CorrectorTexto",
             ContextMenuStrip = menu,
             Visible = true,
         };
+        _spinTimer.Tick += (_, _) => { _spinFrame++; _tray.Icon = AppIcons.Tray(TrayState.Working, _spinFrame); };
+        _errorTimer.Tick += (_, _) => { _errorTimer.Stop(); _showingError = false; UpdateTrayIcon(); };
         _tray.DoubleClick += (_, _) => OpenSettings();
         _tray.BalloonTipClicked += (_, _) => { var a = _balloonAction; _balloonAction = null; a?.Invoke(); };
         _tray.BalloonTipClosed += (_, _) => _balloonAction = null;
-        Program.ReportError = msg => Notify(msg, ToolTipIcon.Error);
+        Program.ReportError = msg => { FlashError(); Notify(msg, ToolTipIcon.Error); };
         UsageStore.Warning += msg => Notify(msg, ToolTipIcon.Warning);
 
         SettingsStore.FixStartupPath();
@@ -132,7 +142,7 @@ internal sealed class TrayApp : ApplicationContext
             bool fromMenu = action == null;
             if (fromMenu)
             {
-                action = await ActionMenu.ShowAsync(_settings, text.Length);
+                action = await ActionPalette.ShowAsync(_settings, text.Length);
                 if (action == null)
                 {
                     await SelectionService.RestoreFocusAsync(target);
@@ -147,6 +157,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch (UserFacingException ex)
         {
+            FlashError();
             Notify(ex.Message, ToolTipIcon.Warning);
         }
         catch (Exception ex)
@@ -155,7 +166,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         finally
         {
-            _busy?.Hide();
+            HideBusy();
             _working = false;
             TrimMemory();
         }
@@ -188,10 +199,9 @@ internal sealed class TrayApp : ApplicationContext
 
         var req = new ProcessRequest(text, action, Prompts.Build(action, dict, isHtml, tone), dict, isHtml);
 
-        _busy ??= new BusyIndicator();
-        _busy.ShowNearCursor(action.BusyText + (isHtml ? " (HTML)" : ""));
+        ShowBusy(action.BusyText + (isHtml ? " (HTML)" : ""));
         var result = await chain.RunAsync(req);
-        _busy.Hide();
+        HideBusy();
 
         if (result.Text == text)
         {
@@ -285,6 +295,49 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     // ───────────────────────── Actualizaciones ─────────────────────────
+
+    // ───────────────────────── Icono de la bandeja y estado ─────────────────────────
+
+    private void ShowBusy(string text)
+    {
+        _busy ??= new BusyIndicator();
+        _busy.ShowNearCursor(text);
+        _spinTimer.Start();
+    }
+
+    private void HideBusy()
+    {
+        _busy?.Hide();
+        _spinTimer.Stop();
+        UpdateTrayIcon();
+    }
+
+    /// <summary>Icono rojo durante unos segundos tras un error.</summary>
+    private void FlashError()
+    {
+        _showingError = true;
+        _errorTimer.Stop();
+        _errorTimer.Start();
+        UpdateTrayIcon();
+    }
+
+    private void UpdateTrayIcon()
+    {
+        if (_spinTimer.Enabled) return;
+        var state = _showingError ? TrayState.Error : _paused ? TrayState.Paused : TrayState.Normal;
+        _tray.Icon = AppIcons.Tray(state);
+    }
+
+    private void RefreshMenuIcons()
+    {
+        foreach (ToolStripItem item in _menu.Items)
+            if (item.Tag is string glyph)
+            {
+                var old = item.Image;
+                item.Image = FluentIcons.Render(glyph, Theme.Current.Text, 16);
+                old?.Dispose();
+            }
+    }
 
     private void AddHistory(string action, string original, string result)
     {
@@ -404,14 +457,26 @@ internal sealed class TrayApp : ApplicationContext
     {
         _paused = !_paused;
         _pauseItem.Text = _paused ? "Reanudar" : "Pausar";
-        _pauseItem.Checked = _paused;
+        _pauseItem.Tag = _paused ? FluentIcons.Play : FluentIcons.Pause;
+        RefreshMenuIcons();
+        UpdateTrayIcon();
         if (_paused) _hotkeys.UnregisterAll(); else RegisterHotkeys();
     }
 
-    private void Notify(string message, ToolTipIcon icon, Action? onClick = null)
+    /// <summary>
+    /// Aviso de Windows (en Windows 10/11 se muestra como notificación nativa y queda en el centro de
+    /// notificaciones). Los informativos llevan el icono de la app; al hacer clic se ejecuta <paramref name="onClick"/>.
+    /// </summary>
+    private void Notify(string message, ToolTipIcon icon, Action? onClick = null, string? title = null)
     {
         _balloonAction = onClick;
-        _tray.ShowBalloonTip(4000, "CorrectorTexto", message, icon);
+        title ??= icon switch
+        {
+            ToolTipIcon.Error => "CorrectorTexto · Error",
+            ToolTipIcon.Warning => "CorrectorTexto · Atención",
+            _ => "CorrectorTexto",
+        };
+        _tray.ShowBalloonTip(5000, title, message, icon == ToolTipIcon.Info ? ToolTipIcon.None : icon);
     }
 
     /// <summary>Devuelve a Windows la memoria que no se usa mientras la app está en reposo.</summary>
@@ -424,22 +489,6 @@ internal sealed class TrayApp : ApplicationContext
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 
-    /// <summary>Icono generado en tiempo de ejecución (círculo verde con ✓), sin archivos externos.</summary>
-    private static Icon CreateIcon()
-    {
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using var bg = new SolidBrush(Color.FromArgb(22, 163, 74));
-            g.FillEllipse(bg, 1, 1, 30, 30);
-            using var pen = new Pen(Color.White, 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-            g.DrawLines(pen, new Point[] { new(8, 17), new(14, 23), new(24, 10) });
-        }
-        return Icon.FromHandle(bmp.GetHicon());
-    }
-
     protected override void ExitThreadCore()
     {
         _tray.Visible = false;
@@ -447,6 +496,8 @@ internal sealed class TrayApp : ApplicationContext
         _hotkeys.Dispose();
         _busy?.Dispose();
         _updateTimer.Dispose();
+        _spinTimer.Dispose();
+        _errorTimer.Dispose();
         base.ExitThreadCore();
     }
 }
