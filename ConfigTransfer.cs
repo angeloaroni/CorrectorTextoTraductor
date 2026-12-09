@@ -15,6 +15,7 @@ internal sealed class SharedConfig
     public List<string> Dictionary { get; set; } = new();
     public List<GlossaryEntry> Glossary { get; set; } = new();
     public List<CustomAction> CustomActions { get; set; } = new();
+    public List<QuickReply> QuickReplies { get; set; } = new();
     public string? TranslateTarget { get; set; }
     public List<string>? TranslateLanguages { get; set; }
     public string? PreviewMode { get; set; }
@@ -43,6 +44,7 @@ internal static class ConfigTransfer
         Glossary = s.Glossary.Select(g => g.Clone()).ToList(),
         // Las acciones se comparten sin atajo: cada persona elige los suyos.
         CustomActions = s.CustomActions.Select(c => new CustomAction { Name = c.Name, Instruction = c.Instruction }).ToList(),
+        QuickReplies = s.QuickReplies.Select(q => new QuickReply { Name = q.Name, Notes = q.Notes }).ToList(),
         TranslateTarget = s.TranslateTarget,
         TranslateLanguages = s.TranslateLanguages.ToList(),
         PreviewMode = s.PreviewMode,
@@ -101,6 +103,13 @@ internal static class ConfigTransfer
             var existing = target.CustomActions.FirstOrDefault(x => x.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase));
             if (existing == null) { target.CustomActions.Add(new CustomAction { Name = a.Name, Instruction = a.Instruction }); actions++; }
             else if (existing.Instruction != a.Instruction) { existing.Instruction = a.Instruction; actions++; } // conserva su atajo
+        }
+
+        foreach (var q in cfg.QuickReplies.Where(q => !string.IsNullOrWhiteSpace(q.Name)))
+        {
+            var existing = target.QuickReplies.FirstOrDefault(x => x.Name.Equals(q.Name, StringComparison.OrdinalIgnoreCase));
+            if (existing == null) { target.QuickReplies.Add(new QuickReply { Name = q.Name, Notes = q.Notes }); actions++; }
+            else if (existing.Notes != q.Notes) { existing.Notes = q.Notes; actions++; }
         }
 
         if (Actions.IsKnownLanguage(cfg.TranslateTarget)) target.TranslateTarget = cfg.TranslateTarget!;

@@ -33,6 +33,8 @@ internal sealed class SettingsForm : ThemedForm
     private readonly TextBox _hkFormal = HotkeyBox();
     private readonly TextBox _hkTranslate = HotkeyBox();
     private readonly TextBox _hkReply = HotkeyBox();
+    private readonly TextBox _hkReview = HotkeyBox();
+    private readonly TextBox _hkExplain = HotkeyBox();
     private readonly CheckBox _autoUpdate = new() { Text = "Buscar actualizaciones automáticamente", AutoSize = true };
     private readonly DataGridView _rules = new()
     {
@@ -43,7 +45,12 @@ internal sealed class SettingsForm : ThemedForm
     private readonly ComboBox _translateTo = new() { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckedListBox _quickLangs = new() { Width = 260, Height = 150, CheckOnClick = true };
     private readonly CheckBox _history = new() { Text = "Guardar historial (últimas 50, solo en este PC)", AutoSize = true };
-    private readonly TextBox _signature = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 110, Font = Theme.UiFont(10f) };
+    private readonly TextBox _signature = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = 520, Height = 76, Font = Theme.UiFont(10f) };
+    private readonly DataGridView _quick = new()
+    {
+        Width = 520, Height = 200, AllowUserToAddRows = true, AllowUserToDeleteRows = true, RowHeadersWidth = 24,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, EditMode = DataGridViewEditMode.EditOnEnter,
+    };
     private readonly CheckBox _addSignature = new() { Text = "Añadir la firma a las respuestas (se puede quitar en cada respuesta)", AutoSize = true };
     private readonly DataGridView _glossary = new()
     {
@@ -368,6 +375,8 @@ internal sealed class SettingsForm : ThemedForm
 
         Row("Traducir:", _hkTranslate);
         Row("Responder:", _hkReply);
+        Row("Revisar antes de enviar:", _hkReview);
+        Row("Corregir y explicar:", _hkExplain);
         Row("Vista previa de cambios:", _preview);
 
         _hkMenu.Text = _settings.HotkeyMenu;
@@ -376,6 +385,8 @@ internal sealed class SettingsForm : ThemedForm
         _hkFormal.Text = _settings.HotkeyFormal;
         _hkTranslate.Text = _settings.HotkeyTranslate;
         _hkReply.Text = _settings.HotkeyReply;
+        _hkReview.Text = _settings.HotkeyReview;
+        _hkExplain.Text = _settings.HotkeyExplain;
         _autoUpdate.Checked = _settings.AutoUpdate;
         _history.Checked = _settings.HistoryEnabled;
         _html.Checked = _settings.HtmlAware;
@@ -383,9 +394,7 @@ internal sealed class SettingsForm : ThemedForm
 
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         flow.Controls.AddRange([grid, _html, _startup, _autoUpdate, _history, Hint(
-            "Para cambiar un atajo, haz clic en la casilla y pulsa la combinación. Retroceso lo deja vacío (desactivado).\n" +
-            "El menú de acciones aparece junto al cursor con todas las opciones: Corregir, Mejorar, Formal, Cercano, " +
-            "Resumir, Desarrollar, Traducir y tus acciones propias.")]);
+            "Haz clic en una casilla y pulsa la combinación; Retroceso la deja vacía (desactivada).")]);
         page.Controls.Add(flow);
         return page;
     }
@@ -423,13 +432,21 @@ internal sealed class SettingsForm : ThemedForm
         _signature.Text = _settings.Signature.Replace("\r\n", "\n").Replace("\n", "\r\n");
         _signature.PlaceholderText = "Angelo\nDepartamento comercial\nMi Empresa S.L. · +34 600 000 000";
         _addSignature.Checked = _settings.AddSignature;
+        _quick.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Botón", FillWeight = 28 });
+        _quick.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Notas (… = hueco a rellenar)", FillWeight = 72 });
+        foreach (var q in _settings.QuickReplies) _quick.Rows.Add(q.Name, q.Notes);
+        var restore = new LinkLabel { Text = "Restaurar las respuestas rápidas de ejemplo", AutoSize = true, Margin = new Padding(3, 4, 3, 3) };
+        restore.LinkClicked += (_, _) =>
+        {
+            _quick.Rows.Clear();
+            foreach (var q in QuickReply.Defaults()) _quick.Rows.Add(q.Name, q.Notes);
+        };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         flow.Controls.AddRange([
-            new Label { Text = "Firma para las respuestas a clientes:", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3) },
+            new Label { Text = "Firma (se añade debajo de cada respuesta, tal cual):", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 6, 3, 3) },
             _signature, _addSignature,
-            Hint("La respuesta se redacta en el idioma del cliente con su saludo y su despedida («Best regards,», " +
-                 "«Cordialement,»…), y debajo se añade esta firma tal cual la escribas. Escríbela con datos que valgan " +
-                 "para cualquier idioma (nombre, empresa, teléfono, web)."),
+            new Label { Text = "Respuestas rápidas (botones de la ventana Responder, Alt+1, Alt+2…):", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 10, 3, 3) },
+            _quick, restore,
         ]);
         page.Controls.Add(flow);
         return page;
@@ -461,6 +478,20 @@ internal sealed class SettingsForm : ThemedForm
         ]);
         page.Controls.Add(flow);
         return page;
+    }
+
+    private List<QuickReply> ReadQuickReplies()
+    {
+        _quick.EndEdit();
+        var list = new List<QuickReply>();
+        foreach (DataGridViewRow r in _quick.Rows)
+        {
+            if (r.IsNewRow) continue;
+            var name = (r.Cells[0].Value as string ?? "").Trim();
+            var notes = (r.Cells[1].Value as string ?? "").Trim();
+            if (name.Length > 0 && notes.Length > 0) list.Add(new QuickReply { Name = name, Notes = notes });
+        }
+        return list;
     }
 
     private List<GlossaryEntry> ReadGlossary()
@@ -730,6 +761,8 @@ internal sealed class SettingsForm : ThemedForm
         target.HotkeyFormal = _hkFormal.Text;
         target.HotkeyTranslate = _hkTranslate.Text;
         target.HotkeyReply = _hkReply.Text;
+        target.HotkeyReview = _hkReview.Text;
+        target.HotkeyExplain = _hkExplain.Text;
         target.AutoUpdate = _autoUpdate.Checked;
         _rules.EndEdit();
         target.AppRules = ReadRules();
@@ -740,6 +773,7 @@ internal sealed class SettingsForm : ThemedForm
         target.HistoryEnabled = _history.Checked;
         target.Signature = _signature.Text.Trim();
         target.AddSignature = _addSignature.Checked;
+        target.QuickReplies = ReadQuickReplies();
         target.Glossary = ReadGlossary();
         target.HtmlAware = _html.Checked;
         target.CustomActions = _custom.ToList();
@@ -777,7 +811,7 @@ internal sealed class SettingsForm : ThemedForm
 
     private void SaveAndClose()
     {
-        var hotkeys = new List<string> { _hkMenu.Text, _hkCorrect.Text, _hkImprove.Text, _hkFormal.Text, _hkTranslate.Text, _hkReply.Text };
+        var hotkeys = new List<string> { _hkMenu.Text, _hkCorrect.Text, _hkImprove.Text, _hkFormal.Text, _hkTranslate.Text, _hkReply.Text, _hkReview.Text, _hkExplain.Text };
         hotkeys.AddRange(_custom.Select(c => c.Hotkey));
         foreach (var hk in hotkeys)
         {

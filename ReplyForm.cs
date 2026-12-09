@@ -22,6 +22,7 @@ internal sealed class ReplyForm : ThemedForm
     private readonly Label _status;
     private readonly Button _copy;
     private readonly CheckBox _addSignature;
+    private readonly List<QuickReply> _quickReplies;
     private readonly string _signature;
 
     private string? _messageTranslation;
@@ -44,8 +45,9 @@ internal sealed class ReplyForm : ThemedForm
         Func<Task<ProcessResult>>? translateMessage,
         Func<string, string, string, Task<ProcessResult>> draft,
         Func<string, Task<ProcessResult>> backTranslate,
-        string signature = "", bool addSignature = true)
+        string signature = "", bool addSignature = true, IReadOnlyList<QuickReply>? quickReplies = null)
     {
+        _quickReplies = quickReplies?.Where(q => !string.IsNullOrWhiteSpace(q.Name)).Take(9).ToList() ?? new();
         _message = message;
         _signature = signature.Trim();
         _translateMessage = translateMessage;
@@ -64,10 +66,12 @@ internal sealed class ReplyForm : ThemedForm
         MinimumSize = new Size(520, 520);
         Padding = new Padding(10);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9 };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // el contenido se ajusta al ancho de la ventana
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // título mensaje
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 35));       // mensaje
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // título notas
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // respuestas rápidas
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 25));       // notas
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // opciones
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // título respuesta
@@ -107,7 +111,7 @@ internal sealed class ReplyForm : ThemedForm
             Checked = addSignature && _signature.Length > 0, Visible = _signature.Length > 0,
         };
         _addSignature.CheckedChanged += (_, _) => { if (_draftBody != null) ShowDraft(); };
-        var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; // si no cabe, pasa a otra línea
         options.Controls.AddRange([
             new Label { Text = "Responder en:", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, _lang,
             new Label { Text = "Tono:", AutoSize = true, Margin = new Padding(14, 8, 3, 3) }, _tone,
@@ -137,6 +141,7 @@ internal sealed class ReplyForm : ThemedForm
         layout.Controls.Add(msgHeader);
         layout.Controls.Add(_messageBox);
         layout.Controls.Add(notesHeader);
+        layout.Controls.Add(BuildQuickReplies());
         layout.Controls.Add(_notes);
         layout.Controls.Add(options);
         layout.Controls.Add(replyHeader);
@@ -154,6 +159,85 @@ internal sealed class ReplyForm : ThemedForm
             _messageBox.ForeColor = Theme.Current.SubtleText;
             _messageBox.Text = "Traduciendo el mensaje…\n\n" + message;
         }
+    }
+
+    /// <summary>Fila de botones con las respuestas rápidas (Alt+1, Alt+2…).</summary>
+    private Control BuildQuickReplies()
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = new Padding(0, 0, 0, 2) };
+        if (_quickReplies.Count == 0) { row.Visible = false; return row; }
+        row.Controls.Add(new Label { Text = "Rápidas:", AutoSize = true, Margin = new Padding(3, 7, 4, 3), ForeColor = Theme.Current.SubtleText });
+        for (int i = 0; i < _quickReplies.Count; i++)
+        {
+            var q = _quickReplies[i];
+            var b = new Chip(q.Name) { Margin = new Padding(2, 3, 2, 3) };
+            b.Click += (_, _) => InsertQuickReply(q);
+            _tips.SetToolTip(b, $"Alt+{i + 1} · {q.Notes}");
+            row.Controls.Add(b);
+        }
+        return row;
+    }
+
+    /// <summary>Botón compacto en forma de pastilla (respuestas rápidas), dibujado a escala.</summary>
+    private sealed class Chip : Control
+    {
+        private bool _hover;
+        public Chip(string text)
+        {
+            Text = text;
+            Font = Theme.UiFont(8.5f);
+            Cursor = Cursors.Hand;
+            Tag = "keep-colors";
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            using var g = CreateGraphics();
+            var sz = g.MeasureString(Text, Font);
+            Size = new Size((int)Math.Ceiling(sz.Width + Dpi.F(this, 18)), Dpi.S(this, 26));
+        }
+
+        /// <summary>Su tamaño ya se calcula a escala de pantalla: la ventana no debe escalarlo otra vez.</summary>
+        protected override void ScaleControl(SizeF factor, BoundsSpecified specified) =>
+            base.ScaleControl(new SizeF(1f, 1f), specified);
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var p = Theme.Current;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using var path = new System.Drawing.Drawing2D.GraphicsPath();
+            float d = r.Height;
+            path.AddArc(r.X, r.Y, d, d, 90, 180);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+            path.CloseFigure();
+            using (var bg = new SolidBrush(_hover ? p.Border : p.SurfaceAlt)) g.FillPath(bg, path);
+            using (var border = new Pen(_hover ? p.Accent : p.Border)) g.DrawPath(border, path);
+            using var fg = new SolidBrush(p.Text);
+            g.DrawString(Text, Font, fg, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        }
+    }
+
+    private readonly ToolTip _tips = new();
+
+    /// <summary>Añade las notas de la plantilla y selecciona el primer hueco "…" para escribir encima.</summary>
+    public void InsertQuickReply(QuickReply q)
+    {
+        var current = _notes.Text.TrimEnd();
+        int start = current.Length == 0 ? 0 : current.Length + 2;
+        _notes.Text = current.Length == 0 ? q.Notes : current + "\r\n\r\n" + q.Notes;
+        _notes.Focus();
+        int gap = _notes.Text.IndexOf('…', start);
+        if (gap >= 0) _notes.Select(gap, 1);
+        else _notes.Select(_notes.TextLength, 0);
     }
 
     private static Label Bold(string text) => new()
@@ -191,6 +275,13 @@ internal sealed class ReplyForm : ThemedForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        // Alt+1…Alt+9: respuestas rápidas.
+        if ((keyData & Keys.Modifiers) == Keys.Alt)
+        {
+            var k = keyData & Keys.KeyCode;
+            int n = k >= Keys.D1 && k <= Keys.D9 ? k - Keys.D0 : k >= Keys.NumPad1 && k <= Keys.NumPad9 ? k - Keys.NumPad0 : 0;
+            if (n > 0 && n <= _quickReplies.Count) { InsertQuickReply(_quickReplies[n - 1]); return true; }
+        }
         if (keyData == (Keys.Control | Keys.Enter))
         {
             _ = DraftAsync();

@@ -35,6 +35,23 @@ internal sealed class ProviderConfig
     public ProviderConfig Clone() => new() { ApiKeyProtected = ApiKeyProtected, Model = Model, BaseUrl = BaseUrl };
 }
 
+/// <summary>Plantilla de notas para la ventana Responder ("Confirmar envío", "Pedir datos"…).</summary>
+internal sealed class QuickReply
+{
+    public string Name { get; set; } = "";
+    /// <summary>Notas en español; "…" marca los huecos a rellenar.</summary>
+    public string Notes { get; set; } = "";
+
+    public static List<QuickReply> Defaults() =>
+    [
+        new() { Name = "Confirmar envío", Notes = "Gracias por tu pedido. Ya está enviado y llegará en … días laborables. Número de seguimiento: …" },
+        new() { Name = "Pedir datos", Notes = "Para poder ayudarte necesito: número de pedido …, y una foto o descripción del problema." },
+        new() { Name = "Disculpa por retraso", Notes = "Sentimos el retraso. El pedido saldrá el … y te enviaremos el seguimiento en cuanto salga." },
+        new() { Name = "Pedido recibido", Notes = "Hemos recibido tu pedido … y ya lo estamos preparando. Te avisaremos cuando salga." },
+        new() { Name = "Agradecer", Notes = "Muchas gracias por tu mensaje y por confiar en nosotros. Quedamos a tu disposición para lo que necesites." },
+    ];
+}
+
 internal sealed class AppSettings
 {
     /// <summary>Proveedor activo (id de ProviderCatalog).</summary>
@@ -74,6 +91,10 @@ internal sealed class AppSettings
     public List<AppRule> AppRules { get; set; } = AppRule.Defaults();
 
     public string HotkeyReply { get; set; } = "Ctrl+Alt+R";
+    /// <summary>Revisar antes de enviar (Ctrl+Alt+V no: en Word es "Pegado especial").</summary>
+    public string HotkeyReview { get; set; } = "Ctrl+Alt+W";
+    /// <summary>Corregir y explicar (sin atajo por defecto; está en la paleta).</summary>
+    public string HotkeyExplain { get; set; } = "";
 
     /// <summary>Comprobar en GitHub si hay versión nueva (al arrancar y cada 24 h).</summary>
     public bool AutoUpdate { get; set; } = true;
@@ -83,6 +104,9 @@ internal sealed class AppSettings
 
     /// <summary>Firma que se añade al final de las respuestas a clientes (nombre, cargo, empresa…).</summary>
     public string Signature { get; set; } = "";
+
+    /// <summary>Respuestas rápidas de la ventana Responder.</summary>
+    public List<QuickReply> QuickReplies { get; set; } = QuickReply.Defaults();
     public bool AddSignature { get; set; } = true;
 
     /// <summary>Guardar las últimas correcciones en el historial (solo en este PC).</summary>

@@ -67,6 +67,8 @@ Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{cmd}"; Parameters: "/C taskkill /IM {#AppExe} /F"; Flags: runhidden; RunOnceId: "StopApp"
+; Quita el registro de notificaciones de Windows de la app.
+Filename: "{app}\{#AppExe}"; Parameters: "--cleanup-notifications"; Flags: runhidden waituntilterminated; RunOnceId: "CleanupToasts"
 
 [UninstallDelete]
 ; Los ajustes del usuario (%APPDATA%\CorrectorTexto) se conservan a propósito.

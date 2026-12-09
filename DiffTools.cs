@@ -51,6 +51,41 @@ internal static partial class DiffTools
         while (p < n) { Add(DiffKind.Removed, x[pre + p]); p++; }
         while (q < m) { Add(DiffKind.Added, y[pre + q]); q++; }
         for (int i = x.Length - suf; i < x.Length; i++) Add(DiffKind.Same, x[i]);
-        return result;
+        return GroupNearbyChanges(result);
+    }
+
+    /// <summary>
+    /// Une los cambios separados solo por espacios en un único bloque "se quita" + "se añade".
+    /// Así una frase reescrita se lee entera ("~~Necesito el pago YA~~ ¿Podrían realizar el pago…")
+    /// en lugar de palabras rojas y verdes intercaladas.
+    /// </summary>
+    public static List<(DiffKind Kind, string Text)> GroupNearbyChanges(List<(DiffKind Kind, string Text)> diff)
+    {
+        var output = new List<(DiffKind, string)>();
+        int i = 0;
+        while (i < diff.Count)
+        {
+            if (diff[i].Kind == DiffKind.Same) { output.Add(diff[i]); i++; continue; }
+            var removed = new System.Text.StringBuilder();
+            var added = new System.Text.StringBuilder();
+            int j = i;
+            while (j < diff.Count)
+            {
+                var (kind, text) = diff[j];
+                if (kind == DiffKind.Removed) removed.Append(text);
+                else if (kind == DiffKind.Added) added.Append(text);
+                else if (string.IsNullOrWhiteSpace(text) && j + 1 < diff.Count && diff[j + 1].Kind != DiffKind.Same)
+                {
+                    removed.Append(text);
+                    added.Append(text);
+                }
+                else break;
+                j++;
+            }
+            if (removed.Length > 0) output.Add((DiffKind.Removed, removed.ToString()));
+            if (added.Length > 0) output.Add((DiffKind.Added, added.ToString()));
+            i = j;
+        }
+        return output;
     }
 }

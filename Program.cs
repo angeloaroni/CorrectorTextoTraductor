@@ -8,15 +8,28 @@ internal static class Program
     public static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CorrectorTexto", "errores.log");
 
+    /// <summary>true si Windows abrió la app al pulsar una notificación.</summary>
+    public static bool LaunchedFromToast { get; private set; }
+
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // El desinstalador llama con este argumento para quitar el registro de notificaciones.
+        if (args.Contains("--cleanup-notifications"))
+        {
+            Toasts.Cleanup();
+            return;
+        }
+        LaunchedFromToast = args.Any(a => a.Equals("-ToastActivated", StringComparison.OrdinalIgnoreCase));
+
         // Instancia única: si ya está abierta, no arrancamos otra.
         using var mutex = new Mutex(true, @"Local\CorrectorTexto_SingleInstance", out bool isNew);
         if (!isNew)
         {
-            MessageBox.Show("CorrectorTexto ya se está ejecutando (mira el icono junto al reloj).",
-                "CorrectorTexto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // Desde una notificación, la copia abierta ya recibe el clic: salimos sin molestar.
+            if (!LaunchedFromToast)
+                MessageBox.Show("CorrectorTexto ya se está ejecutando (mira el icono junto al reloj).",
+                    "CorrectorTexto", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 

@@ -147,7 +147,9 @@ internal sealed class ProcessorChain
         ProviderCatalog.IsConfigured(_settings, id) &&
         (action.CorrectOnly || ProviderCatalog.Get(id).Kind != ProviderKind.LanguageTool));
 
-    public async Task<ProcessResult> RunAsync(ProcessRequest req, CancellationToken ct = default)
+    /// <param name="accept">Si se indica, la respuesta debe superar esta comprobación (p. ej. JSON válido):
+    /// cada proveedor tiene 2 intentos y, si no, se prueba el siguiente.</param>
+    public async Task<ProcessResult> RunAsync(ProcessRequest req, CancellationToken ct = default, Func<string, bool>? accept = null)
     {
         var failures = new List<string>();
         foreach (var id in ProviderOrder())
@@ -163,6 +165,12 @@ internal sealed class ProcessorChain
                 var proc = ProviderCatalog.Create(_settings, id);
                 var output = await proc.ProcessAsync(req, ct);
                 UsageStore.Record(id, ProviderCatalog.ModelFor(_settings, id), true, chars, output.Usage);
+                if (accept != null && !accept(output.Text))
+                {
+                    output = await proc.ProcessAsync(req, ct); // segundo intento
+                    UsageStore.Record(id, ProviderCatalog.ModelFor(_settings, id), true, chars, output.Usage);
+                    if (!accept(output.Text)) throw new UserFacingException("la IA no devolvió una respuesta con el formato esperado");
+                }
                 if (req.IsHtml && !HtmlTools.SameMarkup(req.Text, output.Text))
                     throw new UserFacingException("modificó el código HTML");
                 return new ProcessResult(output.Text, name, failures);
@@ -221,5 +229,5 @@ internal static class TextUtil
 
     /// <summary>Ajuste final del texto devuelto por una IA.</summary>
     public static string Finish(ProcessRequest req, string result) =>
-        req.Context == null ? PreserveEdges(req.Text, result) : result.Trim();
+        req.RawOutput || req.Context != null ? result.Trim() : PreserveEdges(req.Text, result);
 }

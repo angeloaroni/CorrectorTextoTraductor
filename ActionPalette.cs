@@ -130,6 +130,8 @@ internal sealed class ActionPalette : Form
             items.Add(new(a.Name, FluentIcons.ForAction(a), sc, a, a.Id));
         }
         items.Add(new("Responder al cliente", FluentIcons.Reply, Hk(s.HotkeyReply), Actions.Reply, Actions.Reply.Id));
+        items.Add(new(Actions.Review.Name, "\uE8FB", Hk(s.HotkeyReview), Actions.Review, Actions.Review.Id));
+        items.Add(new(Actions.Explain.Name, "\uE82F", Hk(s.HotkeyExplain), Actions.Explain, Actions.Explain.Id));
         items.Add(new("Traducir (automático)", FluentIcons.Globe, Hk(s.HotkeyTranslate), Actions.SmartTranslate, Actions.SmartTranslate.Id));
         foreach (var (label, lang) in Actions.TranslateTargets)
         {

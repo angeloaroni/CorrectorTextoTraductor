@@ -31,6 +31,7 @@ internal sealed class TrayApp : ApplicationContext
             { Visible = false, Font = Theme.UiFont(9.5f, FontStyle.Bold), Tag = FluentIcons.Download };
         menu.Items.Add(_updateItem);
         menu.Items.Add(new ToolStripMenuItem("Ajustes…", null, (_, _) => OpenSettings()) { Tag = FluentIcons.Settings });
+        menu.Items.Add(new ToolStripMenuItem("Configuración guiada…", null, (_, _) => OpenWelcome()) { Tag = "\uE82F" });
         menu.Items.Add(new ToolStripMenuItem("Historial…", null, (_, _) => { using var f = new HistoryForm(); f.ShowDialog(); TrimMemory(); }) { Tag = FluentIcons.History });
         menu.Items.Add(new ToolStripMenuItem("Uso…", null, (_, _) => { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); }) { Tag = FluentIcons.Chart });
         menu.Items.Add(_pauseItem);
@@ -52,8 +53,10 @@ internal sealed class TrayApp : ApplicationContext
         _tray.DoubleClick += (_, _) => OpenSettings();
         _tray.BalloonTipClicked += (_, _) => { var a = _balloonAction; _balloonAction = null; a?.Invoke(); };
         _tray.BalloonTipClosed += (_, _) => _balloonAction = null;
-        Program.ReportError = msg => { FlashError(); Notify(msg, ToolTipIcon.Error); };
-        UsageStore.Warning += msg => Notify(msg, ToolTipIcon.Warning);
+        Program.ReportError = msg => { FlashError(); NotifyWithButtons(msg, ToolTipIcon.Error, ("Ver detalles", "log")); };
+        UsageStore.Warning += msg => NotifyWithButtons(msg, ToolTipIcon.Warning, ("Ver uso", "usage"));
+        Toasts.Activated += OnToastAction;
+        if (Program.LaunchedFromToast) Toasts.EnsureInitialized(); // Windows nos abrió desde una notificación
 
         SettingsStore.FixStartupPath();
         RegisterHotkeys();
@@ -67,9 +70,8 @@ internal sealed class TrayApp : ApplicationContext
 
         if (!ProviderCatalog.IsConfigured(_settings))
         {
-            _tray.ShowBalloonTip(5000, "CorrectorTexto", "Elige un proveedor y configura su API key para empezar.", ToolTipIcon.Info);
             var t = new System.Windows.Forms.Timer { Interval = 500 };
-            t.Tick += (_, _) => { t.Dispose(); OpenSettings(); };
+            t.Tick += (_, _) => { t.Dispose(); OpenWelcome(); };
             t.Start();
         }
         else
@@ -95,6 +97,8 @@ internal sealed class TrayApp : ApplicationContext
         Reg(_settings.HotkeyFormal, Actions.Formal);
         Reg(_settings.HotkeyTranslate, Actions.SmartTranslate);
         Reg(_settings.HotkeyReply, Actions.Reply);
+        Reg(_settings.HotkeyReview, Actions.Review);
+        Reg(_settings.HotkeyExplain, Actions.Explain);
         for (int i = 0; i < _settings.CustomActions.Count; i++)
             Reg(_settings.CustomActions[i].Hotkey, _settings.CustomActions[i].ToAction(i));
 
@@ -152,13 +156,21 @@ internal sealed class TrayApp : ApplicationContext
 
             if (action == Actions.Reply)
                 await ReplyFlowAsync(chain, text, target, tone);
+            else if (action == Actions.Review)
+                await ReviewFlowAsync(chain, text, target);
+            else if (action == Actions.Explain)
+                await ExplainFlowAsync(chain, text, target);
             else
                 await ProcessAndApplyAsync(chain, action!, text, target, fromMenu, tone);
         }
         catch (UserFacingException ex)
         {
             FlashError();
-            Notify(ex.Message, ToolTipIcon.Warning);
+            // Si el problema se arregla en Ajustes (clave, modelo, proveedor), el aviso lleva el botón.
+            if (ex.Message.Contains("API key", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("Ajustes"))
+                NotifyWithButtons(ex.Message, ToolTipIcon.Warning, ("Abrir Ajustes", "settings"));
+            else
+                Notify(ex.Message, ToolTipIcon.Warning);
         }
         catch (Exception ex)
         {
@@ -282,7 +294,7 @@ internal sealed class TrayApp : ApplicationContext
             detected == native ? null : () => ToNative(message),
             (notes, lang, tone) => chain.RunAsync(new ProcessRequest(notes, Actions.Reply,
                 Prompts.BuildReply(lang, tone, dict, Glossary.RuleFor(lang, native, _settings.Glossary)), dict, false, Context: message)),
-            ToNative, _settings.Signature, _settings.AddSignature);
+            ToNative, _settings.Signature, _settings.AddSignature, _settings.QuickReplies);
         form.ShowDialog();
 
         if (form.Choice == PreviewChoice.Copy && form.DraftText != null)
@@ -339,6 +351,52 @@ internal sealed class TrayApp : ApplicationContext
             }
     }
 
+    /// <summary>Revisar antes de enviar: puntos a mejorar + correo corregido con los cambios marcados.</summary>
+    private async Task ReviewFlowAsync(ProcessorChain chain, string text, IntPtr target)
+    {
+        if (!chain.CanRun(Actions.Review))
+            throw new UserFacingException("Para revisar hace falta un proveedor de IA (LanguageTool solo corrige). Configúralo en Ajustes.");
+        var dict = _settings.Dictionary;
+        var req = new ProcessRequest(text, Actions.Review, Prompts.BuildReview(dict), dict, false, RawOutput: true);
+
+        ShowBusy("Revisando el correo…");
+        var result = await chain.RunAsync(req, accept: JsonReply.IsReview);
+        HideBusy();
+        JsonReply.TryParse<ReviewResult>(result.Text, out var review);
+
+        using var form = new ReviewForm(text, review!, result.ProviderName);
+        form.ShowDialog();
+        if (form.Choice != PreviewChoice.Cancel) AddHistory(Actions.Review.Name, text, form.Corrected);
+        await ApplyChoiceAsync(form.Choice, form.Corrected, target);
+    }
+
+    /// <summary>Corregir y explicar: vista previa con el porqué de cada cambio.</summary>
+    private async Task ExplainFlowAsync(ProcessorChain chain, string text, IntPtr target)
+    {
+        if (!chain.CanRun(Actions.Explain))
+            throw new UserFacingException("Para explicar los errores hace falta un proveedor de IA (LanguageTool solo corrige). Configúralo en Ajustes.");
+        var dict = _settings.Dictionary;
+        var req = new ProcessRequest(text, Actions.Explain, Prompts.BuildExplain(dict), dict, false, RawOutput: true);
+
+        ShowBusy("Corrigiendo y explicando…");
+        var result = await chain.RunAsync(req, accept: JsonReply.IsExplain);
+        HideBusy();
+        JsonReply.TryParse<ExplainResult>(result.Text, out var ex);
+        var corrected = TextUtil.PreserveEdges(text, ex!.Corrected);
+
+        if (corrected == text || ex.Changes.Count == 0)
+        {
+            Notify("No se han encontrado errores. ¡Bien escrito!", ToolTipIcon.Info);
+            await SelectionService.RestoreFocusAsync(target);
+            return;
+        }
+
+        using var form = new PreviewForm(text, corrected, Actions.Explain.Name, result.ProviderName, result.Failures, ex.Changes);
+        form.ShowDialog();
+        if (form.Choice != PreviewChoice.Cancel) AddHistory(Actions.Explain.Name, text, corrected);
+        await ApplyChoiceAsync(form.Choice, corrected, target);
+    }
+
     private void AddHistory(string action, string original, string result)
     {
         if (_settings.HistoryEnabled) HistoryStore.Add(action, original, result);
@@ -357,8 +415,8 @@ internal sealed class TrayApp : ApplicationContext
                 _updateItem.Text = $"Actualizar a v{latest.Version}";
                 _updateItem.Visible = true;
                 if (manual || isNew)
-                    Notify($"Hay una versión nueva: v{latest.Version} (tienes v{Updater.Current}). Haz clic aquí para actualizar.",
-                        ToolTipIcon.Info, async () => await InstallUpdateAsync());
+                    NotifyWithButtons($"Hay una versión nueva: v{latest.Version} (tienes v{Updater.Current}).",
+                        ToolTipIcon.Info, ("Actualizar ahora", "update"), ("Más tarde", "later"));
             }
             else if (manual)
             {
@@ -375,11 +433,11 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
-    private async Task InstallUpdateAsync()
+    private async Task InstallUpdateAsync(bool confirm = true)
     {
         var r = _pendingUpdate;
         if (r == null || _working) return;
-        if (MessageBox.Show($"Se descargará CorrectorTexto v{r.Version} desde GitHub y se instalará.\n" +
+        if (confirm && MessageBox.Show($"Se descargará CorrectorTexto v{r.Version} desde GitHub y se instalará.\n" +
                             "La aplicación se cerrará un momento y volverá a abrirse. Tus ajustes se conservan.\n\n¿Continuar?",
                 "Actualizar CorrectorTexto", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
@@ -435,6 +493,25 @@ internal sealed class TrayApp : ApplicationContext
 
     // ───────────────────────── Bandeja ─────────────────────────
 
+    /// <summary>Asistente de bienvenida. Los atajos siguen activos para poder practicar en el paso 3.</summary>
+    private void OpenWelcome()
+    {
+        if (Application.OpenForms.OfType<WelcomeForm>().FirstOrDefault() is { } open) { open.Activate(); return; }
+        using var f = new WelcomeForm(_settings, () =>
+        {
+            _settings = SettingsStore.Load();
+            if (!_paused) RegisterHotkeys();
+        });
+        var result = f.ShowDialog();
+        _settings = SettingsStore.Load();
+        if (!_paused) RegisterHotkeys();
+        if (result == DialogResult.OK)
+            Notify("Listo. Selecciona texto en cualquier programa y pulsa un atajo; con " + _settings.HotkeyMenu + " ves todas las acciones.", ToolTipIcon.Info);
+        else if (!ProviderCatalog.IsConfigured(_settings))
+            OpenSettings(); // lo saltó sin configurar: Ajustes como antes
+        TrimMemory();
+    }
+
     private void OpenSettings()
     {
         if (Application.OpenForms.OfType<SettingsForm>().FirstOrDefault() is { } open)
@@ -461,6 +538,46 @@ internal sealed class TrayApp : ApplicationContext
         RefreshMenuIcons();
         UpdateTrayIcon();
         if (_paused) _hotkeys.UnregisterAll(); else RegisterHotkeys();
+    }
+
+    /// <summary>
+    /// Notificación con botones (Windows 10/11). Si no se puede mostrar, aviso clásico: al hacer clic se ejecuta
+    /// la acción del primer botón.
+    /// </summary>
+    private void NotifyWithButtons(string message, ToolTipIcon icon, params (string Label, string Action)[] buttons)
+    {
+        string title = icon switch
+        {
+            ToolTipIcon.Error => "CorrectorTexto · Error",
+            ToolTipIcon.Warning => "CorrectorTexto · Atención",
+            _ => "CorrectorTexto",
+        };
+        if (Toasts.TryShow(title, message, buttons)) return;
+        var first = buttons.FirstOrDefault().Action;
+        Notify(message, icon, first == null ? null : () => OnToastAction(first));
+    }
+
+    /// <summary>Botón pulsado en una notificación.</summary>
+    private async void OnToastAction(string action)
+    {
+        try
+        {
+            switch (action)
+            {
+                case "update":
+                    if (_pendingUpdate == null) await CheckForUpdatesAsync(manual: true);
+                    await InstallUpdateAsync(confirm: false); // el botón ya es la confirmación
+                    break;
+                case "settings": OpenSettings(); break;
+                case "usage": { using var f = new UsageForm(); f.ShowDialog(); TrimMemory(); break; }
+                case "log":
+                    if (File.Exists(Program.LogPath))
+                        Process.Start(new ProcessStartInfo(Program.LogPath) { UseShellExecute = true });
+                    break;
+                // "open" (clic en la notificación) y "later": nada.
+            }
+        }
+        catch (Exception ex) { Program.Log(ex); }
     }
 
     /// <summary>

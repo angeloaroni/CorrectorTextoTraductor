@@ -2,20 +2,22 @@ namespace CorrectorTexto;
 
 internal enum PreviewChoice { Cancel, Replace, Copy }
 
-/// <summary>Vista previa: muestra los cambios (rojo tachado / verde) y deja Reemplazar, Copiar o Cancelar.</summary>
+/// <summary>
+/// Vista previa: muestra los cambios (rojo tachado / verde) y deja Reemplazar, Copiar o Cancelar.
+/// Con "Corregir y explicar" añade debajo un panel con el porqué de cada cambio.
+/// </summary>
 internal sealed class PreviewForm : ThemedForm
 {
     private readonly RichTextBox _box;
     private readonly CheckBox _onlyResult;
-    private readonly string _original;
     private readonly string _result;
     private readonly List<(DiffKind Kind, string Text)>? _diff;
 
     public PreviewChoice Choice { get; private set; } = PreviewChoice.Cancel;
 
-    public PreviewForm(string original, string result, string title, string providerName, IReadOnlyList<string> failures)
+    public PreviewForm(string original, string result, string title, string providerName, IReadOnlyList<string> failures,
+        IReadOnlyList<ExplainedChange>? explanations = null)
     {
-        _original = original;
         _result = result;
         _diff = DiffTools.Diff(original, result);
 
@@ -27,7 +29,7 @@ internal sealed class PreviewForm : ThemedForm
         ShowInTaskbar = false;
         KeyPreview = true;
         Font = Theme.UiFont(9.5f);
-        Size = new Size(620, 420);
+        Size = new Size(620, explanations is { Count: > 0 } ? 560 : 420);
         MinimumSize = new Size(420, 260);
 
         int changes = _diff?.Count(d => d.Kind != DiffKind.Same) ?? -1;
@@ -83,6 +85,7 @@ internal sealed class PreviewForm : ThemedForm
         holder.Controls.Add(_box);
 
         Controls.Add(holder);
+        if (explanations is { Count: > 0 }) Controls.Add(BuildExplanations(explanations));
         Controls.Add(bottom);
         Controls.Add(info);
 
@@ -97,41 +100,86 @@ internal sealed class PreviewForm : ThemedForm
         Render();
     }
 
+    /// <summary>Panel inferior "Por qué": cada cambio con su explicación.</summary>
+    private static Control BuildExplanations(IReadOnlyList<ExplainedChange> changes)
+    {
+        var p = Theme.Current;
+        var panel = new Panel { Dock = DockStyle.Bottom, Height = 170, Padding = new Padding(10, 4, 10, 4) };
+        var title = new Label
+        {
+            Dock = DockStyle.Top, Height = 24, Text = $"Por qué ({changes.Count} {(changes.Count == 1 ? "cambio" : "cambios")})",
+            Font = Theme.UiFont(9.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft,
+        };
+        var box = new RichTextBox
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, DetectUrls = false,
+            BackColor = p.Surface, Font = Theme.UiFont(10f),
+        };
+        var bold = Theme.UiFont(10f, FontStyle.Bold);
+        foreach (var c in changes)
+        {
+            AppendStyled(box, string.IsNullOrEmpty(c.Original) ? "(nada)" : c.Original, bold, Theme.DiffRemovedText);
+            AppendStyled(box, "  →  ", bold, p.SubtleText);
+            AppendStyled(box, string.IsNullOrEmpty(c.Correction) ? "(se quita)" : c.Correction, bold, Theme.DiffAddedText);
+            AppendStyled(box, "\n" + c.Explanation.Trim() + "\n\n", box.Font, p.Text);
+        }
+        box.SelectionStart = 0;
+        panel.Controls.Add(box);
+        panel.Controls.Add(title);
+        return panel;
+    }
+
     private void Render()
     {
         _box.Clear();
-        if (_onlyResult.Checked || _diff == null)
-        {
-            _box.Text = _result;
-            return;
-        }
+        if (_onlyResult.Checked || _diff == null) _box.Text = _result;
+        else RenderDiff(_box, _diff);
+    }
 
-        using var strike = new Font(_box.Font, FontStyle.Strikeout);
-        foreach (var (kind, text) in _diff)
+    /// <summary>
+    /// Añade texto con su fuente y color. Se aplica el formato al trozo ya escrito: dar formato a una posición
+    /// vacía (p. ej. al principio de un cuadro vacío) a veces se pierde y el icono salía como un punto.
+    /// </summary>
+    internal static void AppendStyled(RichTextBox box, string text, Font font, Color color)
+    {
+        int start = box.TextLength;
+        box.AppendText(text);
+        box.Select(start, text.Length);
+        box.SelectionFont = font;
+        box.SelectionColor = color;
+        box.Select(box.TextLength, 0);
+    }
+
+    /// <summary>Pinta un diff en un RichTextBox: rojo tachado lo que se quita, verde lo que se añade.</summary>
+    internal static void RenderDiff(RichTextBox box, List<(DiffKind Kind, string Text)> diff)
+    {
+        box.Clear();
+        using var strike = new Font(box.Font, FontStyle.Strikeout);
+        foreach (var (kind, text) in diff)
         {
-            _box.SelectionStart = _box.TextLength;
-            _box.SelectionLength = 0;
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
             switch (kind)
             {
                 case DiffKind.Removed:
-                    _box.SelectionColor = Theme.DiffRemovedText;
-                    _box.SelectionBackColor = Theme.DiffRemovedBack;
-                    _box.SelectionFont = strike;
+                    box.SelectionColor = Theme.DiffRemovedText;
+                    box.SelectionBackColor = Theme.DiffRemovedBack;
+                    box.SelectionFont = strike;
                     break;
                 case DiffKind.Added:
-                    _box.SelectionColor = Theme.DiffAddedText;
-                    _box.SelectionBackColor = Theme.DiffAddedBack;
-                    _box.SelectionFont = _box.Font;
+                    box.SelectionColor = Theme.DiffAddedText;
+                    box.SelectionBackColor = Theme.DiffAddedBack;
+                    box.SelectionFont = box.Font;
                     break;
                 default:
-                    _box.SelectionColor = Theme.Current.Text;
-                    _box.SelectionBackColor = Theme.Current.Surface;
-                    _box.SelectionFont = _box.Font;
+                    box.SelectionColor = Theme.Current.Text;
+                    box.SelectionBackColor = Theme.Current.Surface;
+                    box.SelectionFont = box.Font;
                     break;
             }
-            _box.AppendText(text);
+            box.AppendText(text);
         }
-        _box.SelectionStart = 0;
+        box.SelectionStart = 0;
     }
 
     private void Finish(PreviewChoice choice)

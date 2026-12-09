@@ -5,6 +5,9 @@ Chrome, Edge, WhatsApp, Bloc de notas…). Vive en la bandeja del sistema y en r
 Funciona con Claude, Google Gemini, Groq, OpenRouter, Ollama o LanguageTool (gratis).
 
 ## Instalación
+La primera vez se abre un **asistente** de 3 pasos: elegir proveedor (o importar la configuración de un compañero),
+pegar y probar la clave, y practicar el atajo. Se puede repetir desde el menú del icono → *Configuración guiada…*.
+
 1. Descarga `CorrectorTexto-Setup-X.Y.Z.exe` de la última versión en
    **[Releases](https://github.com/angeloaroni/CorrectorTextoTraductor/releases/latest)**.
 2. Ejecútalo. No necesita permisos de administrador ni instalar .NET.
@@ -23,8 +26,10 @@ Selecciona texto en cualquier sitio y pulsa un atajo:
 | `Ctrl+Alt+F` | Versión formal / profesional |
 | `Ctrl+Alt+T` | Traducir: si el texto está en otro idioma, a tu idioma; si está en tu idioma, eliges con 1, 2, 3 |
 | `Ctrl+Alt+R` | **Responder** al mensaje de un cliente en su idioma |
+| `Ctrl+Alt+W` | **Revisar antes de enviar**: errores, tono, adjuntos mencionados, huecos sin rellenar, datos y claridad |
 
-El menú incluye además: Cercano, Resumir, Desarrollar, Traducir (7 idiomas), Responder y tus **acciones propias**.
+El menú incluye además: Cercano, Resumir, Desarrollar, Traducir (7 idiomas), Responder, Revisar antes de enviar,
+**Corregir y explicar** (corrige y te dice por qué cada cambio) y tus **acciones propias**.
 
 La app sigue el **modo claro u oscuro de Windows** (ventanas, barra de título y menús), con esquinas
 redondeadas e iconos Fluent de Windows 11. El icono de la bandeja indica el estado: ✓ normal, girando
@@ -37,7 +42,8 @@ mientras trabaja, ❚❚ en pausa y rojo unos segundos si hay un error.
 - **Responder**: selecciona el correo del cliente y pulsa `Ctrl+Alt+R`. Verás su mensaje traducido;
   escribe tu respuesta en español (valen notas sueltas) y pulsa **Ctrl+Enter**: se redacta en el idioma
   del cliente, con su saludo y despedida, y debajo tu **firma** (Ajustes → *Respuestas*). «Ver en español»
-  te muestra qué dice. **Copiar** y la pegas en tu correo.
+  te muestra qué dice. **Copiar** y la pegas en tu correo. Los botones de **respuestas rápidas** («Confirmar envío»,
+  «Pedir datos»…, o Alt+1…Alt+5) escriben las notas por ti; los `…` son huecos a rellenar (editables en Ajustes → *Respuestas*).
 
 Lo que tenías en el portapapeles se restaura después.
 
@@ -64,6 +70,9 @@ para copiarlas de nuevo. Solo se guarda en tu PC y se puede desactivar o borrar.
 **Uso…** (menú del icono) muestra las peticiones de hoy y del mes por proveedor, fallos, tokens, el límite
 gratuito restante cuando el proveedor lo informa (p. ej. Groq) y el coste estimado de Claude.
 Avisa cuando queda menos del 10 % del límite.
+
+Las **notificaciones** de Windows llevan botones cuando hay algo que hacer: *Actualizar ahora*, *Abrir Ajustes*
+(clave no válida), *Ver uso* (límite gratuito) o *Ver detalles* (errores).
 
 ## HTML
 Si la selección es código HTML (fichas de producto, plantillas, bloques de Connectif…), solo se
