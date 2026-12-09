@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text;
 
@@ -9,16 +10,22 @@ internal sealed record PaletteItem(string Title, string Glyph, string? Shortcut,
 /// <summary>
 /// Paleta de comandos (Ctrl+Alt+Q): tarjeta flotante con buscador, iconos Fluent, atajos y acciones recientes.
 /// Teclado: escribir para filtrar, ↑/↓ para moverse, Enter para elegir, Esc para cerrar.
+/// Todos los tamaños se escriben a 100 % y se escalan con la pantalla (125 %, 150 %…).
 /// </summary>
-internal sealed class ActionPalette : ThemedForm
+internal sealed class ActionPalette : Form
 {
-    private const int RowHeight = 36, HeaderHeight = 26, MaxVisibleHeight = 430, PaletteWidth = 470;
+    // Medidas a 100 % de escala.
+    private const int PaletteWidth = 400, SearchHeight = 44, FooterHeight = 26, MaxListHeight = 340;
 
     private readonly TextBox _search;
-    private readonly ListBox _list;
+    private readonly PaletteList _list;
+    private readonly Label _count;
+    private readonly Label _icon;
+    private readonly Label _footer;
+    private readonly Panel _searchRow;
+    private readonly Panel _separator;
     private readonly List<PaletteItem> _all;
     private readonly List<PaletteItem> _recent;
-    private List<PaletteItem> _visible = new();
 
     public TextAction? Chosen { get; private set; }
 
@@ -29,8 +36,8 @@ internal sealed class ActionPalette : ThemedForm
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         KeyPreview = true;
-        Padding = new Padding(1); // borde de 1 px
-        Width = PaletteWidth;
+        AutoScaleMode = AutoScaleMode.None;
+        Font = Theme.UiFont(9.5f);
 
         _all = BuildItems(settings);
         _recent = settings.RecentActions
@@ -38,65 +45,78 @@ internal sealed class ActionPalette : ThemedForm
             .Where(i => i != null).Select(i => i!).Take(3).ToList();
 
         var p = Theme.Current;
-        var searchRow = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(14, 12, 14, 8), Tag = "keep-colors", BackColor = p.Surface };
-        var icon = new Label
+        BackColor = p.Border; // 1 px de borde alrededor del contenido
+
+        _searchRow = new Panel { BackColor = p.Surface };
+        _icon = new Label
         {
-            Text = FluentIcons.Search, Font = FluentIcons.Font(12f), AutoSize = false, Size = new Size(26, 26),
-            Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleLeft, Tag = "keep-colors", ForeColor = p.SubtleText, BackColor = p.Surface,
+            Text = FluentIcons.Search, Font = FluentIcons.Font(10f), AutoSize = false,
+            TextAlign = ContentAlignment.MiddleCenter, ForeColor = p.SubtleText, BackColor = p.Surface,
         };
-        var count = new Label
+        _count = new Label
         {
-            Text = $"{chars:N0} caracteres", AutoSize = true, Dock = DockStyle.Right, Font = Theme.UiFont(8.5f),
-            Padding = new Padding(0, 5, 0, 0), Tag = "keep-colors", ForeColor = p.SubtleText, BackColor = p.Surface,
+            Text = $"{chars:N0} caracteres", AutoSize = false, Font = Theme.UiFont(8f),
+            TextAlign = ContentAlignment.MiddleRight, ForeColor = p.SubtleText, BackColor = p.Surface,
         };
         _search = new TextBox
         {
-            Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = Theme.UiFont(12f), Tag = "keep-colors",
-            BackColor = p.Surface, ForeColor = p.Text, PlaceholderText = "Escribe para buscar una acción…",
+            BorderStyle = BorderStyle.None, Font = Theme.UiFont(10.5f),
+            BackColor = p.Surface, ForeColor = p.Text, PlaceholderText = "Buscar una acción…",
         };
-        searchRow.Controls.Add(_search);
-        searchRow.Controls.Add(icon);
-        searchRow.Controls.Add(count);
+        _searchRow.Controls.AddRange([_icon, _search, _count]);
 
-        var separator = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = p.Border, Tag = "keep-colors" };
+        _separator = new Panel { BackColor = p.Border };
+        _list = new PaletteList { BackColor = p.Surface };
+        _list.ItemChosen += Choose;
 
-        _list = new ListBox
+        _footer = new Label
         {
-            Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawVariable,
-            IntegralHeight = false, Tag = "keep-colors", BackColor = p.Surface,
-        };
-        _list.MeasureItem += (_, e) => e.ItemHeight = e.Index >= 0 && e.Index < _visible.Count && _visible[e.Index].IsHeader ? HeaderHeight : RowHeight;
-        _list.DrawItem += DrawItem;
-        _list.MouseClick += (_, e) =>
-        {
-            int i = _list.IndexFromPoint(e.Location);
-            if (i >= 0 && i < _visible.Count && !_visible[i].IsHeader) Choose(_visible[i]);
-        };
-        _list.MouseMove += (_, e) =>
-        {
-            int i = _list.IndexFromPoint(e.Location);
-            if (i >= 0 && i < _visible.Count && !_visible[i].IsHeader && _list.SelectedIndex != i) _list.SelectedIndex = i;
+            Text = "↑↓ moverse    Enter elegir    Esc cerrar", TextAlign = ContentAlignment.MiddleCenter,
+            Font = Theme.UiFont(8f), ForeColor = p.SubtleText, BackColor = p.Window,
         };
 
-        var footer = new Label
-        {
-            Dock = DockStyle.Bottom, Height = 28, Text = "↑↓ moverse   ·   Enter elegir   ·   Esc cerrar",
-            TextAlign = ContentAlignment.MiddleCenter, Font = Theme.UiFont(8.5f), Tag = "keep-colors",
-            ForeColor = p.SubtleText, BackColor = p.Window,
-        };
-
-        BackColor = p.Border; // el Padding de 1 px queda como borde
-        var body = new Panel { Dock = DockStyle.Fill, Tag = "keep-colors", BackColor = p.Surface };
-        body.Controls.Add(_list);
-        body.Controls.Add(separator);
-        body.Controls.Add(searchRow);
-        body.Controls.Add(footer);
-        Controls.Add(body);
+        Controls.AddRange([_searchRow, _separator, _list, _footer]);
 
         _search.TextChanged += (_, _) => Filter();
         Deactivate += (_, _) => { if (!IsDisposed && Visible) Close(); }; // clic fuera = cerrar
         Filter();
     }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.ApplyWindowChrome(Handle); // esquinas redondeadas y sombra (Windows 11)
+        LayoutPalette();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        LayoutPalette();
+    }
+
+    /// <summary>Coloca y dimensiona todo según la escala de la pantalla.</summary>
+    private void LayoutPalette()
+    {
+        int b = 1, w = Dpi.S(this, PaletteWidth);
+        int sh = Dpi.S(this, SearchHeight), fh = Dpi.S(this, FooterHeight);
+        int listH = Math.Min(Dpi.S(this, MaxListHeight), _list.ContentHeight + Dpi.S(this, 8));
+        Size = new Size(w, b + sh + 1 + listH + fh + b);
+
+        _searchRow.Bounds = new Rectangle(b, b, w - 2 * b, sh);
+        int pad = Dpi.S(this, 12), icon = Dpi.S(this, 22);
+        _icon.Bounds = new Rectangle(pad, (sh - icon) / 2, icon, icon);
+        int countW = Dpi.S(this, 92);
+        _count.Bounds = new Rectangle(_searchRow.Width - pad - countW, 0, countW, sh);
+        int textH = _search.PreferredHeight;
+        _search.Bounds = new Rectangle(pad + icon + Dpi.S(this, 6), (sh - textH) / 2, _count.Left - (pad + icon + Dpi.S(this, 12)), textH);
+
+        _separator.Bounds = new Rectangle(b, b + sh, w - 2 * b, 1);
+        _list.Bounds = new Rectangle(b, b + sh + 1, w - 2 * b, listH);
+        _footer.Bounds = new Rectangle(b, _list.Bottom, w - 2 * b, fh);
+    }
+
+    // ───────────────────────── Datos ─────────────────────────
 
     /// <summary>Todas las acciones disponibles, en el orden del menú.</summary>
     public static List<PaletteItem> BuildItems(AppSettings s)
@@ -155,7 +175,7 @@ internal sealed class ActionPalette : ThemedForm
         {
             if (_recent.Count > 0)
             {
-                list.Add(Header("Usadas recientemente"));
+                list.Add(Header("Recientes"));
                 list.AddRange(_recent);
                 list.Add(Header("Todas las acciones"));
             }
@@ -165,54 +185,26 @@ internal sealed class ActionPalette : ThemedForm
         {
             list.AddRange(Match(_all, q));
         }
-        _visible = list;
-
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var i in _visible) _list.Items.Add(i.Title);
-        _list.EndUpdate();
-        SelectFirst();
-        ResizeToContent();
+        _list.SetItems(list);
+        if (IsHandleCreated) LayoutPalette();
     }
 
     private static PaletteItem Header(string title) => new(title, "", null, null, "", IsHeader: true);
-
-    private void SelectFirst()
-    {
-        int i = _visible.FindIndex(v => !v.IsHeader);
-        _list.SelectedIndex = i;
-        _list.Invalidate();
-    }
-
-    private void ResizeToContent()
-    {
-        int content = _visible.Sum(v => v.IsHeader ? HeaderHeight : RowHeight);
-        if (_visible.Count == 0) content = RowHeight;
-        int listHeight = Math.Min(MaxVisibleHeight, content + 6);
-        Height = 2 + 48 + 1 + listHeight + 28;
-    }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         switch (keyData)
         {
-            case Keys.Down: MoveSelection(+1); return true;
-            case Keys.Up: MoveSelection(-1); return true;
+            case Keys.Down: _list.MoveSelection(+1); return true;
+            case Keys.Up: _list.MoveSelection(-1); return true;
+            case Keys.PageDown: _list.MoveSelection(+6); return true;
+            case Keys.PageUp: _list.MoveSelection(-6); return true;
             case Keys.Enter:
-                if (_list.SelectedIndex >= 0 && _list.SelectedIndex < _visible.Count && !_visible[_list.SelectedIndex].IsHeader)
-                    Choose(_visible[_list.SelectedIndex]);
+                if (_list.Selected is { } item) Choose(item);
                 return true;
             case Keys.Escape: Close(); return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
-    }
-
-    private void MoveSelection(int delta)
-    {
-        if (_visible.Count == 0) return;
-        int i = _list.SelectedIndex;
-        do { i = (i + delta + _visible.Count) % _visible.Count; } while (_visible[i].IsHeader && i != _list.SelectedIndex);
-        _list.SelectedIndex = i;
     }
 
     private void Choose(PaletteItem item)
@@ -221,61 +213,269 @@ internal sealed class ActionPalette : ThemedForm
         Close();
     }
 
-    private void DrawItem(object? sender, DrawItemEventArgs e)
+    // ───────────────────────── Mostrar ─────────────────────────
+
+    /// <summary>Muestra la paleta junto al cursor y devuelve la acción elegida (o null).</summary>
+    public static async Task<TextAction?> ShowAsync(AppSettings settings, int chars, Action<ActionPalette>? onShown = null)
     {
-        if (e.Index < 0 || e.Index >= _visible.Count) return;
-        var item = _visible[e.Index];
+        var tcs = new TaskCompletionSource<TextAction?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var form = new ActionPalette(settings, chars);
+        form.FormClosed += (_, _) => tcs.TrySetResult(form.Chosen);
+
+        // Se crea la ventana (para conocer la escala de esa pantalla) y se coloca junto al cursor.
+        var cur = Cursor.Position;
+        form.Location = cur;
+        form.CreateControl();
+        _ = form.Handle;
+        var wa = Screen.FromPoint(cur).WorkingArea;
+        int margin = Dpi.S(form, 8);
+        form.Location = new Point(
+            Math.Clamp(cur.X - form.Width / 2, wa.Left + margin, wa.Right - form.Width - margin),
+            cur.Y + Dpi.S(form, 18) + form.Height <= wa.Bottom ? cur.Y + Dpi.S(form, 18) : Math.Max(wa.Top + margin, cur.Y - form.Height - Dpi.S(form, 10)));
+        form.Show();
+        Native.SetForegroundWindow(form.Handle);
+        form.Activate();
+        form._search.Focus();
+        onShown?.Invoke(form);
+
+        var chosen = await tcs.Task;
+        SynchronizationContext.Current?.Post(_ => form.Dispose(), null); // fuera de sus propios eventos
+        if (chosen != null) Remember(settings, chosen);
+        return chosen;
+    }
+
+    /// <summary>Guarda la acción al principio de "recientes" (máximo 3).</summary>
+    private static void Remember(AppSettings s, TextAction a)
+    {
+        var key = KeyFor(a, s);
+        s.RecentActions.Remove(key);
+        s.RecentActions.Insert(0, key);
+        if (s.RecentActions.Count > 3) s.RecentActions.RemoveRange(3, s.RecentActions.Count - 3);
+        try { SettingsStore.Save(s); } catch { /* no es importante */ }
+    }
+}
+
+/// <summary>
+/// Lista de la paleta dibujada a mano: filas compactas, desplazamiento suave con la rueda y una barra de
+/// desplazamiento fina superpuesta (solo visible al pasar el ratón o al desplazarse).
+/// </summary>
+internal sealed class PaletteList : Control
+{
+    private const float RowHeight = 34, HeaderHeight = 26; // a 100 %
+    private List<PaletteItem> _items = new();
+    private int _selected = -1;
+    private int _hover = -1;
+    private float _scroll;        // desplazamiento actual (px)
+    private float _scrollTarget;  // hacia dónde se anima
+    private bool _showBar;
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
+    private readonly System.Windows.Forms.Timer _hideBar = new() { Interval = 900 };
+
+    public event Action<PaletteItem>? ItemChosen;
+
+    public PaletteItem? Selected => _selected >= 0 && _selected < _items.Count && !_items[_selected].IsHeader ? _items[_selected] : null;
+    public IReadOnlyList<PaletteItem> Items => _items;
+
+    public PaletteList()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        SetStyle(ControlStyles.Selectable, false); // el foco se queda en el buscador
+        _anim.Tick += (_, _) =>
+        {
+            float diff = _scrollTarget - _scroll;
+            if (Math.Abs(diff) < 0.5f) { _scroll = _scrollTarget; _anim.Stop(); }
+            else _scroll += diff * 0.35f;
+            Invalidate();
+        };
+        _hideBar.Tick += (_, _) => { _hideBar.Stop(); if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) { _showBar = false; Invalidate(); } };
+    }
+
+    private float H(PaletteItem i) => Dpi.F(this, i.IsHeader ? HeaderHeight : RowHeight);
+    public int ContentHeight => (int)Math.Ceiling(_items.Sum(H));
+    private float MaxScroll => Math.Max(0, ContentHeight - Height + Dpi.F(this, 8));
+
+    public void SetItems(List<PaletteItem> items)
+    {
+        _items = items;
+        _scroll = _scrollTarget = 0;
+        _hover = -1;
+        _selected = _items.FindIndex(i => !i.IsHeader);
+        Invalidate();
+    }
+
+    public void MoveSelection(int delta)
+    {
+        if (_items.Count == 0 || _items.All(i => i.IsHeader)) return;
+        int i = _selected < 0 ? 0 : _selected;
+        int step = Math.Sign(delta), count = Math.Abs(delta);
+        while (count > 0)
+        {
+            int next = i + step;
+            while (next >= 0 && next < _items.Count && _items[next].IsHeader) next += step;
+            if (next < 0 || next >= _items.Count) break; // sin dar la vuelta: más natural en listas largas
+            i = next;
+            count--;
+        }
+        _selected = i;
+        EnsureVisible(i);
+        Invalidate();
+    }
+
+    private float RowTop(int index) => Dpi.F(this, 4) + _items.Take(index).Sum(H);
+
+    private void EnsureVisible(int index)
+    {
+        float top = RowTop(index), bottom = top + H(_items[index]);
+        // Si es la primera fila de un grupo, que se vea también su título.
+        if (index > 0 && _items[index - 1].IsHeader) top -= H(_items[index - 1]);
+        if (top < _scrollTarget) ScrollTo(top - Dpi.F(this, 4));
+        else if (bottom > _scrollTarget + Height) ScrollTo(bottom - Height + Dpi.F(this, 4));
+    }
+
+    private void ScrollTo(float y)
+    {
+        _scrollTarget = Math.Clamp(y, 0, MaxScroll);
+        _anim.Start();
+        if (MaxScroll > 0) { _showBar = true; _hideBar.Stop(); _hideBar.Start(); }
+    }
+
+    private int IndexAt(Point p)
+    {
+        float y = p.Y + _scroll - Dpi.F(this, 4);
+        for (int i = 0; i < _items.Count; i++)
+        {
+            float h = H(_items[i]);
+            if (y >= 0 && y < h) return _items[i].IsHeader ? -1 : i;
+            y -= h;
+        }
+        return -1;
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        ScrollTo(_scrollTarget - e.Delta / 120f * Dpi.F(this, RowHeight) * 2);
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int i = IndexAt(e.Location);
+        if (i != _hover) { _hover = i; if (i >= 0) _selected = i; Invalidate(); }
+        if (MaxScroll > 0 && !_showBar) { _showBar = true; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hover = -1;
+        _hideBar.Stop(); _hideBar.Start();
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        int i = IndexAt(e.Location);
+        if (i >= 0) ItemChosen?.Invoke(_items[i]);
+        base.OnMouseClick(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
         var p = Theme.Current;
         var g = e.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        using (var bg = new SolidBrush(p.Surface)) g.FillRectangle(bg, e.Bounds);
+        using (var bg = new SolidBrush(p.Surface)) g.FillRectangle(bg, ClientRectangle);
 
-        if (item.IsHeader)
+        using var titleFont = Theme.UiFont(9.5f);
+        using var headerFont = Theme.UiFont(7.5f, FontStyle.Bold);
+        using var chipFont = Theme.UiFont(7.5f);
+        using var iconFont = FluentIcons.Font(10f);
+        using var text = new SolidBrush(p.Text);
+        using var subtle = new SolidBrush(p.SubtleText);
+        using var accent = new SolidBrush(p.Accent);
+        var center = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+
+        if (_items.Count == 0)
         {
-            using var hf = Theme.UiFont(8.5f, FontStyle.Bold);
-            using var hb = new SolidBrush(p.SubtleText);
-            g.DrawString(item.Title.ToUpperInvariant(), hf, hb, e.Bounds.X + 16, e.Bounds.Y + 8);
+            g.DrawString("No hay acciones con ese nombre", titleFont, subtle,
+                new RectangleF(Dpi.F(this, 16), 0, Width, Dpi.F(this, RowHeight) + Dpi.F(this, 8)), center);
             return;
         }
 
-        bool selected = (e.State & DrawItemState.Selected) != 0;
-        var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + 2, e.Bounds.Width - 12, e.Bounds.Height - 4);
-        if (selected)
+        float y = Dpi.F(this, 4) - _scroll;
+        float mx = Dpi.F(this, 6), pad = Dpi.F(this, 12);
+        for (int i = 0; i < _items.Count; i++)
         {
-            using var sel = new SolidBrush(p.SurfaceAlt);
-            using var path = Rounded(r, 6);
-            g.FillPath(sel, path);
-            using var accent = new SolidBrush(p.Accent);
-            using var bar = Rounded(new Rectangle(r.X, r.Y + 8, 3, r.Height - 16), 1);
-            g.FillPath(accent, bar);
+            var it = _items[i];
+            float h = H(it);
+            if (y + h < 0) { y += h; continue; }
+            if (y > Height) break;
+
+            if (it.IsHeader)
+            {
+                g.DrawString(it.Title.ToUpperInvariant(), headerFont, subtle,
+                    new RectangleF(mx + pad, y + Dpi.F(this, 4), Width, h - Dpi.F(this, 4)), center);
+                y += h;
+                continue;
+            }
+
+            var r = new RectangleF(mx, y + Dpi.F(this, 1.5f), Width - 2 * mx, h - Dpi.F(this, 3));
+            bool sel = i == _selected;
+            if (sel)
+            {
+                using var selBrush = new SolidBrush(p.SurfaceAlt);
+                using var path = Rounded(r, Dpi.F(this, 5));
+                g.FillPath(selBrush, path);
+                using var bar = Rounded(new RectangleF(r.X, r.Y + r.Height * 0.28f, Dpi.F(this, 3), r.Height * 0.44f), Dpi.F(this, 1.5f));
+                g.FillPath(accent, bar);
+            }
+
+            // Icono
+            var iconRect = new RectangleF(r.X + pad - Dpi.F(this, 2), r.Y, Dpi.F(this, 22), r.Height);
+            g.DrawString(it.Glyph, iconFont, sel ? accent : text, iconRect,
+                new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+
+            // Atajo (etiqueta a la derecha)
+            float chipW = 0;
+            if (it.Shortcut != null)
+            {
+                var sz = g.MeasureString(it.Shortcut, chipFont);
+                chipW = sz.Width + Dpi.F(this, 10);
+                var chip = new RectangleF(r.Right - pad - chipW, r.Y + (r.Height - Dpi.F(this, 18)) / 2, chipW, Dpi.F(this, 18));
+                using var chipBg = new SolidBrush(sel ? p.Surface : p.SurfaceAlt);
+                using var chipPath = Rounded(chip, Dpi.F(this, 4));
+                g.FillPath(chipBg, chipPath);
+                g.DrawString(it.Shortcut, chipFont, subtle, chip,
+                    new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            }
+
+            // Título (se recorta con "…" si no cabe, nunca se monta sobre el atajo)
+            float tx = iconRect.Right + Dpi.F(this, 8);
+            var titleRect = new RectangleF(tx, r.Y, r.Right - pad - chipW - Dpi.F(this, 8) - tx, r.Height);
+            g.DrawString(it.Title, titleFont, text, titleRect, center);
+            y += h;
         }
 
-        using var iconFont = FluentIcons.Font(12f);
-        using var iconBrush = new SolidBrush(selected ? p.Accent : p.Text);
-        g.DrawString(item.Glyph, iconFont, iconBrush, r.X + 12, r.Y + 7);
-
-        using var textFont = Theme.UiFont(10.5f);
-        using var textBrush = new SolidBrush(p.Text);
-        g.DrawString(item.Title, textFont, textBrush, r.X + 44, r.Y + 6);
-
-        if (item.Shortcut != null)
+        // Barra de desplazamiento fina y superpuesta
+        if (MaxScroll > 0 && _showBar)
         {
-            using var scFont = Theme.UiFont(8.5f);
-            var size = g.MeasureString(item.Shortcut, scFont);
-            var chip = new RectangleF(r.Right - size.Width - 18, r.Y + 7, size.Width + 10, r.Height - 14);
-            using var chipBg = new SolidBrush(selected ? p.Surface : p.SurfaceAlt);
-            using var chipPath = Rounded(Rectangle.Round(chip), 4);
-            g.FillPath(chipBg, chipPath);
-            using var scBrush = new SolidBrush(p.SubtleText);
-            g.DrawString(item.Shortcut, scFont, scBrush, chip.X + 5, chip.Y + (chip.Height - size.Height) / 2);
+            float trackH = Height - Dpi.F(this, 8);
+            float thumbH = Math.Max(Dpi.F(this, 28), trackH * Height / (ContentHeight + Dpi.F(this, 8)));
+            float thumbY = Dpi.F(this, 4) + (trackH - thumbH) * (_scroll / MaxScroll);
+            var thumb = new RectangleF(Width - Dpi.F(this, 7), thumbY, Dpi.F(this, 4), thumbH);
+            using var tb = new SolidBrush(Color.FromArgb(140, p.SubtleText));
+            using var tp = Rounded(thumb, Dpi.F(this, 2));
+            g.FillPath(tb, tp);
         }
     }
 
-    private static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+    private static GraphicsPath Rounded(RectangleF r, float radius)
     {
-        var path = new System.Drawing.Drawing2D.GraphicsPath();
-        int d = radius * 2;
+        var path = new GraphicsPath();
+        float d = radius * 2;
         if (r.Width < d || r.Height < d) { path.AddRectangle(r); return path; }
         path.AddArc(r.X, r.Y, d, d, 180, 90);
         path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -285,38 +485,9 @@ internal sealed class ActionPalette : ThemedForm
         return path;
     }
 
-    /// <summary>Muestra la paleta junto al cursor y devuelve la acción elegida (o null).</summary>
-    public static async Task<TextAction?> ShowAsync(AppSettings settings, int chars, Action<ActionPalette>? onShown = null)
+    protected override void Dispose(bool disposing)
     {
-        var tcs = new TaskCompletionSource<TextAction?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var form = new ActionPalette(settings, chars);
-        form.FormClosed += (_, _) => tcs.TrySetResult(form.Chosen);
-
-        var cur = Cursor.Position;
-        var wa = Screen.FromPoint(cur).WorkingArea;
-        form.Location = new Point(
-            Math.Clamp(cur.X - form.Width / 2, wa.Left + 8, wa.Right - form.Width - 8),
-            Math.Clamp(cur.Y + 16, wa.Top + 8, wa.Bottom - MaxVisibleHeight - 120));
-        form.Show();
-        Native.SetForegroundWindow(form.Handle);
-        form.Activate();
-        form._search.Focus();
-        onShown?.Invoke(form);
-
-        var chosen = await tcs.Task;
-        // Se libera en el siguiente ciclo, fuera de sus propios eventos.
-        SynchronizationContext.Current?.Post(_ => form.Dispose(), null);
-        if (chosen != null) Remember(settings, chosen);
-        return chosen;
-    }
-
-    /// <summary>Guarda la acción al principio de "usadas recientemente" (máximo 3).</summary>
-    private static void Remember(AppSettings s, TextAction a)
-    {
-        var key = KeyFor(a, s);
-        s.RecentActions.Remove(key);
-        s.RecentActions.Insert(0, key);
-        if (s.RecentActions.Count > 3) s.RecentActions.RemoveRange(3, s.RecentActions.Count - 3);
-        try { SettingsStore.Save(s); } catch { /* no es importante */ }
+        if (disposing) { _anim.Dispose(); _hideBar.Dispose(); }
+        base.Dispose(disposing);
     }
 }

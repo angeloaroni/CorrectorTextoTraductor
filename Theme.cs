@@ -134,7 +134,7 @@ internal static class Theme
                 b.FlatAppearance.BorderColor = primary ? p.Accent : p.Border;
                 b.FlatAppearance.MouseOverBackColor = primary ? ControlPaint.Light(p.Accent, 0.15f) : p.Border;
                 b.FlatAppearance.MouseDownBackColor = primary ? ControlPaint.Dark(p.Accent, 0.05f) : p.Border;
-                b.Padding = new Padding(8, 2, 8, 2);
+                b.Padding = new Padding(4, 0, 4, 0);
                 b.Cursor = Cursors.Hand;
                 break;
             case TextBoxBase t:
@@ -270,13 +270,25 @@ internal sealed class ThemedMenuRenderer : ToolStripProfessionalRenderer
     }
 }
 
+/// <summary>Escala de pantalla: los tamaños en píxeles se escriben pensando en el 100 % y se multiplican.</summary>
+internal static class Dpi
+{
+    public static float Scale(Control c) => c.DeviceDpi / 96f;
+    public static int S(Control c, float px) => (int)Math.Round(px * c.DeviceDpi / 96f);
+    public static float F(Control c, float px) => px * c.DeviceDpi / 96f;
+}
+
 /// <summary>Formulario que aplica el tema de Windows automáticamente (y lo actualiza si cambia).</summary>
 internal class ThemedForm : Form
 {
+    private bool _scaled;
+
     public ThemedForm()
     {
         Font = Theme.UiFont();
-        AutoScaleMode = AutoScaleMode.Dpi;
+        // Las ventanas se diseñan a 96 ppp (100 %). Con esto, en pantallas al 125 % / 150 % todos los tamaños
+        // y posiciones se escalan igual que las letras (antes solo crecían las letras y el texto se cortaba).
+        AutoScaleMode = AutoScaleMode.None; // escalado manual y único en OnLoad
         Icon = AppIcons.Window;
         Theme.Changed += OnThemeChanged;
     }
@@ -289,6 +301,12 @@ internal class ThemedForm : Form
 
     protected override void OnLoad(EventArgs e)
     {
+        // Los controles se crean por código (sin diseñador): aplicamos el escalado una vez, al cargar.
+        if (!_scaled && DeviceDpi != 96)
+        {
+            _scaled = true;
+            Scale(new SizeF(DeviceDpi / 96f, DeviceDpi / 96f));
+        }
         Theme.Apply(this);
         base.OnLoad(e);
     }

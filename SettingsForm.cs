@@ -161,7 +161,7 @@ internal sealed class SettingsForm : ThemedForm
     {
         var list = new ListBox
         {
-            Width = SidebarWidth, Height = tabs.Height, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 38,
+            Width = SidebarWidth, Height = tabs.Height, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 36,
             BorderStyle = BorderStyle.None, IntegralHeight = false, Tag = "keep-colors", Margin = new Padding(0, 0, 6, 0),
         };
         foreach (TabPage page in tabs.TabPages) list.Items.Add(page.Text);
@@ -175,28 +175,32 @@ internal sealed class SettingsForm : ThemedForm
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             using (var bg = new SolidBrush(p.Window)) g.FillRectangle(bg, e.Bounds);
-            var r = new Rectangle(e.Bounds.X + 2, e.Bounds.Y + 2, e.Bounds.Width - 4, e.Bounds.Height - 4);
+            int px(float v) => Dpi.S(list, v);
+            var r = new Rectangle(e.Bounds.X + px(2), e.Bounds.Y + px(2), e.Bounds.Width - px(4), e.Bounds.Height - px(4));
             if (selected)
             {
                 using var sel = new SolidBrush(p.SurfaceAlt);
-                using var path = RoundRect(r, 6);
+                using var path = RoundRect(r, px(5));
                 g.FillPath(sel, path);
                 using var accent = new SolidBrush(p.Accent);
-                using var bar = RoundRect(new Rectangle(r.X, r.Y + 9, 3, r.Height - 18), 1);
+                using var bar = RoundRect(new Rectangle(r.X, r.Y + r.Height / 4, px(3), r.Height / 2), 1);
                 g.FillPath(accent, bar);
             }
             var name = (string)list.Items[e.Index];
-            using var iconFont = FluentIcons.Font(11f);
-            using var textFont = Theme.UiFont(9.5f, selected ? FontStyle.Bold : FontStyle.Regular);
+            using var iconFont = FluentIcons.Font(10f);
+            using var textFont = Theme.UiFont(9f, selected ? FontStyle.Bold : FontStyle.Regular);
             using var fg = new SolidBrush(p.Text);
-            g.DrawString(SectionIcons.GetValueOrDefault(name, FluentIcons.Settings), iconFont, fg, r.X + 12, r.Y + 8);
-            g.DrawString(name, textFont, fg, r.X + 40, r.Y + 7);
+            var middle = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(SectionIcons.GetValueOrDefault(name, FluentIcons.Settings), iconFont, fg,
+                new RectangleF(r.X + px(10), r.Y, px(22), r.Height), new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            g.DrawString(name, textFont, fg, new RectangleF(r.X + px(38), r.Y, r.Width - px(40), r.Height), middle);
         };
         list.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex >= 0) tabs.SelectedIndex = list.SelectedIndex; };
         tabs.SelectedIndexChanged += (_, _) => { if (list.SelectedIndex != tabs.SelectedIndex) list.SelectedIndex = tabs.SelectedIndex; };
         list.HandleCreated += (_, _) =>
         {
             list.BackColor = Theme.Current.Window;
+            list.ItemHeight = Dpi.S(list, 36);
             list.SelectedIndex = Math.Max(0, tabs.SelectedIndex);
         };
         list.SelectedIndex = 0;

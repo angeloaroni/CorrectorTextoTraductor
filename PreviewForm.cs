@@ -35,8 +35,10 @@ internal sealed class PreviewForm : ThemedForm
         {
             Dock = DockStyle.Top,
             AutoSize = false,
-            Height = failures.Count > 0 ? 44 : 26,
-            Padding = new Padding(8, 6, 8, 0),
+            Height = 28,
+            Padding = new Padding(8, 0, 8, 0),
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true, // una sola línea; el texto completo sale al pasar el ratón
             ForeColor = Theme.Current.SubtleText,
             Text = (changes switch
             {
@@ -44,7 +46,7 @@ internal sealed class PreviewForm : ThemedForm
                 < 0 => "Texto largo: se muestra solo el resultado.",
                 _ => "Rojo tachado = se quita · Verde = se añade.",
             }) + $"   Proveedor: {providerName}" +
-                   (failures.Count > 0 ? "\nAntes falló: " + string.Join(" · ", failures) : ""),
+                   (failures.Count > 0 ? " · antes falló: " + string.Join(" · ", failures) : ""),
         };
 
         _box = new RichTextBox

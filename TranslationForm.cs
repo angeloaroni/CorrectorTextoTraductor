@@ -16,6 +16,7 @@ internal sealed class TranslationForm : ThemedForm
     private readonly Button _replace, _copy;
     private string? _currentLabel;
     private int _requestId;
+    private readonly ToolTip _tips = new();
 
     public PreviewChoice Choice { get; private set; } = PreviewChoice.Cancel;
     /// <summary>Traducción mostrada al cerrar (si la hay).</summary>
@@ -48,7 +49,7 @@ internal sealed class TranslationForm : ThemedForm
         langRow.Controls.Add(new Label
         {
             AutoSize = true, Margin = new Padding(3, 8, 6, 3), ForeColor = Theme.Current.SubtleText,
-            Text = (detected != null ? $"Original en {detected.ToLowerInvariant()}" : "Original") + "  →  traducir a:",
+            Text = detected != null ? $"Del {detected.ToLowerInvariant()} al:" : "Traducir al:",
         });
         for (int i = 0; i < languages.Count; i++)
         {
@@ -61,7 +62,9 @@ internal sealed class TranslationForm : ThemedForm
 
         _info = new Label
         {
-            Dock = DockStyle.Top, AutoSize = false, Height = 40, Padding = new Padding(10, 4, 10, 0), ForeColor = Theme.Current.SubtleText,
+            // Una sola línea: si no cabe termina en "…" y el texto completo sale al pasar el ratón.
+            Dock = DockStyle.Top, AutoSize = false, Height = 28, Padding = new Padding(10, 0, 10, 0),
+            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, ForeColor = Theme.Current.SubtleText,
         };
 
         _box = new RichTextBox
@@ -75,6 +78,8 @@ internal sealed class TranslationForm : ThemedForm
         _showOriginal = new CheckBox { Text = "Ver el texto original", AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
         _showOriginal.CheckedChanged += (_, _) => RenderCurrent();
         _replace = new Button { Text = "Reemplazar (Enter)", AutoSize = true, Enabled = false };
+        _tips.SetToolTip(_replace, "Cambia el texto seleccionado por la traducción. Solo funciona si ese texto se puede editar " +
+                                   "(un correo que escribes, un documento…). En una página web usa Copiar.");
         _replace.Click += (_, _) => Finish(PreviewChoice.Replace);
         _copy = new Button { Text = "Copiar", AutoSize = true, Enabled = false };
         _copy.Click += (_, _) => Finish(PreviewChoice.Copy);
@@ -177,9 +182,9 @@ internal sealed class TranslationForm : ThemedForm
         _box.ForeColor = Theme.Current.Text;
         _box.Text = r.Text;
         _replace.Enabled = _copy.Enabled = true;
-        _info.Text = $"Traducción al {_currentLabel.ToLowerInvariant()} · Proveedor: {r.ProviderName}" +
-                     (r.Failures.Count > 0 ? " (antes falló: " + string.Join(" · ", r.Failures) + ")" : "") +
-                     "\nReemplazar solo funciona si el texto seleccionado se puede editar; si no, usa Copiar.";
+        _info.Text = $"Traducción al {_currentLabel.ToLowerInvariant()} · {r.ProviderName}" +
+                     (r.Failures.Count > 0 ? " · antes falló: " + string.Join(" · ", r.Failures) : "");
+        _tips.SetToolTip(_info, _info.Text);
     }
 
     private void Finish(PreviewChoice choice)

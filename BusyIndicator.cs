@@ -1,15 +1,20 @@
+using System.Drawing.Drawing2D;
+
 namespace CorrectorTexto;
 
 /// <summary>
-/// Pastilla flotante junto al cursor ("Corrigiendo…") con un icono que gira, colores del tema y esquinas
-/// redondeadas. No roba el foco, así el Ctrl+V posterior llega a la aplicación donde estaba el texto.
+/// Pastilla flotante junto al cursor ("Corrigiendo…"): un círculo animado (estilo Windows 11) centrado a la
+/// izquierda y el texto a su lado, con colores del tema, esquinas redondeadas y sombra. Todo se dibuja a mano
+/// y a escala de pantalla. No roba el foco: el Ctrl+V posterior llega a la aplicación donde estaba el texto.
 /// </summary>
 internal sealed class BusyIndicator : Form
 {
-    private readonly Label _label;
-    private readonly Label _spinner;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 90 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
+    private readonly Font _font = Theme.UiFont(9.5f);
+    private string _text = "Corrigiendo…";
     private float _angle;
+    private float _sweep = 60f;
+    private bool _growing = true;
 
     public BusyIndicator()
     {
@@ -17,43 +22,18 @@ internal sealed class BusyIndicator : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(12, 8, 14, 8);
+        AutoScaleMode = AutoScaleMode.None;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
 
-        var p = Theme.Current;
-        BackColor = p.Surface;
-
-        // Icono de "sincronizar" de Fluent que gira mientras se trabaja.
-        _spinner = new Label
+        // Animación tipo "ProgressRing": gira y el arco crece y encoge.
+        _timer.Tick += (_, _) =>
         {
-            AutoSize = false, Size = new Size(22, 22), Margin = new Padding(0, 0, 8, 0),
-            Tag = "keep-colors", BackColor = p.Surface,
+            _angle = (_angle + 7f) % 360f;
+            _sweep += _growing ? 4f : -4f;
+            if (_sweep >= 260f) _growing = false;
+            else if (_sweep <= 40f) _growing = true;
+            Invalidate();
         };
-        _spinner.Paint += (_, e) =>
-        {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            e.Graphics.TranslateTransform(11, 11);
-            e.Graphics.RotateTransform(_angle);
-            using var f = FluentIcons.Font(12f);
-            using var b = new SolidBrush(Theme.Current.Accent);
-            var sz = e.Graphics.MeasureString(FluentIcons.Sync, f);
-            e.Graphics.DrawString(FluentIcons.Sync, f, b, -sz.Width / 2, -sz.Height / 2);
-        };
-
-        _label = new Label
-        {
-            AutoSize = true, ForeColor = p.Text, BackColor = p.Surface, Tag = "keep-colors",
-            Font = Theme.UiFont(10f), Text = "Corrigiendo…", Margin = new Padding(0, 2, 0, 0),
-        };
-
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = p.Surface, Margin = Padding.Empty };
-        row.Controls.Add(_spinner);
-        row.Controls.Add(_label);
-        Controls.Add(row);
-
-        _timer.Tick += (_, _) => { _angle = (_angle + 30) % 360; _spinner.Invalidate(); };
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -74,15 +54,55 @@ internal sealed class BusyIndicator : Form
         Theme.ApplyWindowChrome(Handle); // esquinas redondeadas y sombra de Windows 11
     }
 
+    // Medidas a 100 %.
+    private const float PadX = 14, Ring = 16, Gap = 10, HeightPx = 38;
+
+    private Size Measure()
+    {
+        using var g = CreateGraphics();
+        var t = g.MeasureString(_text, _font);
+        int w = (int)Math.Ceiling(Dpi.F(this, PadX) * 2 + Dpi.F(this, Ring) + Dpi.F(this, Gap) + t.Width);
+        return new Size(w, Dpi.S(this, HeightPx));
+    }
+
     public void ShowNearCursor(string text)
     {
-        _label.Text = text;
-        var p = Cursor.Position;
-        var screen = Screen.FromPoint(p).WorkingArea;
-        var size = GetPreferredSize(Size.Empty);
-        Location = new Point(Math.Min(p.X + 16, screen.Right - size.Width), Math.Min(p.Y + 20, screen.Bottom - size.Height));
+        _text = text;
+        if (!IsHandleCreated) { Location = Cursor.Position; CreateControl(); _ = Handle; }
+        var size = Measure();
+        var cur = Cursor.Position;
+        var wa = Screen.FromPoint(cur).WorkingArea;
+        int off = Dpi.S(this, 18);
+        Bounds = new Rectangle(
+            Math.Min(cur.X + off, wa.Right - size.Width - Dpi.S(this, 6)),
+            Math.Min(cur.Y + off, wa.Bottom - size.Height - Dpi.S(this, 6)),
+            size.Width, size.Height);
         _timer.Start();
         if (!Visible) Show();
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var p = Theme.Current;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        using (var bg = new SolidBrush(p.Surface)) g.FillRectangle(bg, ClientRectangle);
+        using (var border = new Pen(p.Border, 1f)) g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+        // Anillo: pista tenue + arco de color de acento, centrado verticalmente.
+        float ring = Dpi.F(this, Ring), stroke = Dpi.F(this, 2.2f);
+        var rect = new RectangleF(Dpi.F(this, PadX), (Height - ring) / 2f, ring, ring);
+        using (var track = new Pen(Color.FromArgb(50, p.SubtleText), stroke)) g.DrawEllipse(track, rect);
+        using (var arc = new Pen(p.Accent, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawArc(arc, rect, _angle, _sweep);
+
+        // Texto centrado verticalmente junto al anillo.
+        using var brush = new SolidBrush(p.Text);
+        var textRect = new RectangleF(rect.Right + Dpi.F(this, Gap), 0, Width - rect.Right - Dpi.F(this, Gap), Height);
+        g.DrawString(_text, _font, brush, textRect, new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap });
     }
 
     protected override void OnVisibleChanged(EventArgs e)
@@ -93,7 +113,7 @@ internal sealed class BusyIndicator : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _timer.Dispose();
+        if (disposing) { _timer.Dispose(); _font.Dispose(); }
         base.Dispose(disposing);
     }
 }
